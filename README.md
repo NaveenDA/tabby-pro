@@ -60,11 +60,39 @@ Options (environment variables):
 | --- | --- | --- |
 | `PIN` | Show one session, by part of its name, instead of choosing | none |
 | `FPS` | Pictures a second | 12 |
+| `VIEWS` | The extra views that fade in over the board, in turn: `dial`, `flip`, `review` | `dial,flip,review` |
+| `VIEW_EVERY` | Seconds from one extra view to the next; `0` turns them all off | 60 |
+| `VIEW_FOR` | Seconds each extra view stays up before it fades back to the board | 10 |
+| `PR_OWNER` | The GitHub organisation or user whose pull requests the review view counts (needs `gh` logged in) | none, so no review view |
+| `SHOW` | `dial`, `flip` or `review` keeps that view up, to look at it | off |
+| `DESIGN` | A whole different layout: `hud` (the main page), `lanes`, `board`, `orbs`, `cluster` or `matrix` (prototypes in `designs/`) | `hud` |
+| `DESIGN_TOUR` | Seconds per design: cycle through all of them, with the name shown top left | off |
+| `THEME` | Colours for the `hud` design: `hud`, `terminal`, `blueprint`, `neon`, `paper` or `minimal` (prototypes) | `hud` |
+| `THEME_TOUR` | Seconds per theme: cycle through all themes, with the name shown top left | off |
 | `RAIN` | `1` turns on a falling-code background | off |
 | `TRCC_DEVICE` | USB id of the screen | `0416:5408` |
 | `API_PORT` | Port of the trcc API | 8765 |
 | `STATUS_PORT` | Port that `statusline.sh` posts to | 47323 |
 | `WORK_MAP_URL` | The work map server | `http://127.0.0.1:47321` |
+
+## The extra views
+
+Most of the time the screen shows the board. Every minute it fades to one extra view for ten seconds and fades back, taking them in turn, so each comes round every three minutes. A question waiting on you always wins: an extra view never covers one, and it fades out if one arrives.
+
+- **Flip clock:** hours, minutes and seconds on split-flap tiles, with the date.
+- **Review queue:** how many pull requests wait for your review (amber when above zero) and how many of yours are open, with how many are drafts. Counts only, never titles. Needs `gh` logged in and your organisation in `config.local.json`: `{ "prOwner": "your-org" }`. That file stays out of git. Without it this view is skipped.
+- **CPU and memory dial** (below).
+
+## The CPU and memory dial (optional)
+
+A dial with this Mac's CPU and memory use.
+
+The dial's artwork is a theme shared by someone else, so it is not in this repo. To turn it on, put two files in `~/.cache/bar-screen/`:
+
+- `dial.webm`: the theme's video, 1920 x 462, in a format the browser plays. From an mp4: `ffmpeg -i dial.mp4 -an -c:v libvpx-vp9 -b:v 0 -crf 30 -pix_fmt yuv420p dial.webm`
+- `dial-mask.png`: the theme's overlay picture (the lines and the CPU and MEM words), drawn from the left edge plus 320 pixels
+
+Without them there is no dial, and nothing else changes. The numbers are drawn by the page, in the same place as the theme draws its own.
 
 ## How it works
 
@@ -86,4 +114,5 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `lcd.cjs`: the feed that draws the page and sends pictures to the screen
 - `lcd.html`: the page, 1920 x 462
 - `statusline.sh`: the Claude Code status line script
+- `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
 - `examples/slides.cjs`: an older version that rotates still slides (work map cards, clock, system dial)

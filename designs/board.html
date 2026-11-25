@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bar screen: Board</title>
+<!--
+  Design 2, Board. An airport departures board: one row per session, the state as flip tiles,
+  what it is doing now, cost, time open and context used. The row that needs you glows amber and flashes.
+-->
+<style>
+  :root{--cols:46px 430px 270px 590px 120px 130px 150px}
+  html,body{margin:0;width:1920px;height:462px;overflow:hidden;background:#07090d;color:#e9edf5;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .wrap{position:absolute;left:86px;top:0;width:1748px;height:462px}
+  .head,.row{display:grid;grid-template-columns:var(--cols);align-items:center}
+  .head{height:42px;padding-top:6px;font-size:13px;letter-spacing:3px;color:#56627a;border-bottom:2px solid #232b3b}
+  .row{height:var(--rh,57px);font-size:22px;border-bottom:1px solid #151b28;position:relative}
+  .row.ask{background:linear-gradient(90deg,rgba(225,172,110,.20),rgba(225,172,110,.04))}
+  .row.ask::before{content:"";position:absolute;left:-14px;top:6px;bottom:6px;width:5px;border-radius:3px;background:#e1ac6e}
+  .dot{width:16px;height:16px;border-radius:50%;margin-left:6px}
+  .name{font-size:26px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:16px}
+  .tiles{display:flex;gap:3px}
+  .tile{width:24px;height:38px;border-radius:4px;text-align:center;line-height:38px;font-size:26px;font-weight:700;
+    background:linear-gradient(#1c2434 0 47%,#080b12 47% 53%,#151c2b 53%)}
+  .doing{color:#a7b3cb;font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:20px}
+  .ask .doing{color:#f3d3a6}
+  .num{font-variant-numeric:tabular-nums;text-align:right;padding-right:26px;color:#d7deeb}
+  .ctx{display:flex;align-items:center;gap:10px}
+  .bar{width:70px;height:8px;border-radius:4px;background:#151d2e;overflow:hidden}
+  .bar i{display:block;height:100%}
+  .foot{position:absolute;left:0;top:400px;width:1748px;height:56px;display:flex;align-items:center;justify-content:space-between;border-top:2px solid #232b3b}
+  .msg{font-size:28px;font-weight:700;letter-spacing:3px}
+  .lims{display:flex;gap:34px;align-items:center;font-size:16px;color:#56627a;letter-spacing:2px}
+  .lims div{display:flex;align-items:center;gap:10px}
+  .lims .bar{width:130px}
+  .lims b{color:#e9edf5;font-weight:500}
+  .clock{font-size:24px;letter-spacing:4px;color:#56627a}
+</style>
+<div class="wrap">
+  <div class="head"><span></span><span>SESSION</span><span>STATE</span><span>DOING NOW</span><span style="text-align:right;padding-right:26px">COST</span><span style="text-align:right;padding-right:26px">OPEN</span><span>CONTEXT</span></div>
+  <div id="rows"></div>
+  <div class="foot"><span class="msg" id="msg"></span><div class="lims" id="lims"></div><span class="clock" id="clock"></span></div>
+</div>
+<script type="module">
+import { start, items, limitsNow, COLOUR, WORD, esc, trunc, hm, span, ago, level, clockText } from './core.js'
+
+const tiles = (word, colour, opacity) => [...word].map(ch => `<span class="tile" style="color:${ch === ' ' ? 'transparent' : colour};opacity:${opacity}">${esc(ch)}</span>`).join('')
+
+function draw(now) {
+  const list = items(now).slice(0, 6)
+  // Fewer sessions get taller rows, so the board always fills the strip.
+  document.documentElement.style.setProperty('--rh', `${Math.min(100, Math.max(57, Math.floor(340 / Math.max(list.length, 1))))}px`)
+  const blink = 0.6 + 0.4 * Math.sin(now / 170)
+  const waiting = list.filter(x => x.st.kind === 'ask').length
+  const finished = list.filter(x => x.st.kind === 'done').length
+
+  document.getElementById('rows').innerHTML = list.map(({ s, st, info, title }) => {
+    const c = COLOUR[st.kind]
+    const last = s.board.entries[s.board.entries.length - 1]
+    let doing = ''
+    if (st.kind === 'ask') doing = `${last.label}  (waiting ${span(now - st.turnSince)})`
+    else if (st.kind === 'done') doing = `Answer ready ${ago(now - st.turnSince)}`
+    else if (st.running) doing = st.running.label
+    else if (st.lastTool) doing = `${st.lastTool.label} (${ago(now - (st.lastTool.endedAt ?? st.lastTool.startedAt))})`
+    const ctx = info && typeof info.ctx === 'number' ? Math.round(info.ctx) : null
+    const word = st.kind === 'ask' ? `${WORD.ask}` : WORD[st.kind]
+    return `<div class="row ${st.kind}">
+      <span class="dot" style="background:${c};opacity:${st.kind === 'ask' || st.kind === 'work' ? 0.55 + 0.45 * blink : 1}"></span>
+      <span class="name" style="color:${st.kind === 'idle' ? '#56627a' : '#f4f7fc'}">${esc(trunc(title, 24))}</span>
+      <span class="tiles">${tiles(word, c, st.kind === 'ask' ? blink : 1)}</span>
+      <span class="doing">${esc(trunc(doing, 62))}</span>
+      <span class="num">${info && typeof info.cost === 'number' ? `$${info.cost.toFixed(2)}` : '--'}</span>
+      <span class="num">${info && typeof info.durationMs === 'number' ? hm(info.durationMs) : '--'}</span>
+      <span class="ctx">${ctx === null ? '--' : `<span class="bar"><i style="width:${ctx}%;background:${level(ctx)}"></i></span><span>${ctx}%</span>`}</span>
+    </div>`
+  }).join('')
+
+  const msg = document.getElementById('msg')
+  msg.textContent = waiting > 0 ? `${waiting} WAITING FOR YOU` : finished > 0 ? `${finished} ${finished === 1 ? 'ANSWER' : 'ANSWERS'} READY` : list.length ? 'ALL QUIET' : 'WAITING FOR A SESSION'
+  msg.style.color = waiting > 0 ? COLOUR.ask : finished > 0 ? COLOUR.done : '#e9edf5'
+  document.getElementById('lims').innerHTML = limitsNow(now).map(l =>
+    `<div>${l.key}<span class="bar"><i style="width:${l.pct ?? 0}%;background:${level(l.pct ?? 0)}"></i></span><b>${l.pct === null ? '--' : `${l.pct}%`}${l.left ? ` · ${l.left}` : ''}</b></div>`).join('')
+  document.getElementById('clock').textContent = clockText(now)
+}
+start(draw, 100)
+</script>
