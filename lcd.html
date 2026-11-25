@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Work map, bar screen</title>
+<!--
+  The work map drawn for the Trofeo Vision bar screen (1920 x 462).
+  Not for a normal browser window: lcd.cjs loads it at the work map server's address and
+  takes pictures of it. It reads the same live stream as the work map page and draws the
+  map from the plugin's own map.js, with no background of its own and no buttons.
+
+  Blue = working, amber = your turn (the session is waiting for you), red = the last action failed.
+-->
+<style>
+  :root{--ink:#e8f1ff;--blue:#8fbfff;--glow:#4a8cff;--dim:#27497f;--faint:#5b6f94;--amber:#e1ac6e;--teal:#6fdc8c;--red:#e8654f;--ring:#27497f}
+  /* Ring around the "You" node at the top of the map: on only while something waits on you.
+     The map is drawn at its own size from (730, 19), so its (230, 48) is at (960, 67) here. */
+  #youring{position:absolute;left:932px;top:39px;width:56px;height:56px;border-radius:50%;display:none;
+    border:3px solid var(--amber);box-shadow:0 0 26px var(--amber),inset 0 0 18px rgba(225,172,110,.5);
+    background:rgba(225,172,110,.18);animation:pulse .8s ease-in-out infinite}
+  body.alert{--ring:#a07a3e;--glow:#e1ac6e}
+  html,body{margin:0;width:1920px;height:462px;overflow:hidden;background:#02040a;color:var(--ink);
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  #deco,#map{position:absolute;left:0;top:0}
+  /* Behind the map: a sweep that turns while the shown session is working, and a ring that
+     leaves the centre each time it does something new. */
+  #sweep{position:absolute;left:740px;top:11px;width:440px;height:440px;border-radius:50%;opacity:0;transition:opacity .6s;
+    background:conic-gradient(from 0deg,transparent 0deg 285deg,rgba(74,140,255,.22) 330deg,rgba(150,195,255,.65) 360deg);
+    -webkit-mask:radial-gradient(circle,transparent 0 64px,#000 66px)}
+  body.work #sweep{opacity:.4;animation:spin 5s linear infinite}
+  /* The rain behind everything. Dim, so it never gets in the way of the text. */
+  #rain{position:absolute;left:0;top:0;opacity:.72}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .ripple{position:absolute;left:960px;top:231px;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;
+    border:2px solid var(--glow);opacity:.85;pointer-events:none;animation:ripple 1.3s ease-out forwards}
+  .ripple.you{border-color:var(--amber)}
+  @keyframes ripple{to{width:420px;height:420px;margin:-210px 0 0 -210px;opacity:0}}
+  /* A little smaller than its own size, about its centre, so the station names clear the outer ring. */
+  #map{left:730px;top:19px;width:460px;height:430px}
+  #map svg{width:460px;height:430px;display:block}
+  .panel{position:absolute;top:0;height:462px}
+  /* With the rain on, a soft dark backing keeps it from competing with the words. */
+  body[data-rain] .panel{background:rgba(2,4,10,.74)}
+  #left{left:64px;width:620px}
+  #right{left:1236px;width:620px}
+  .small{font-size:15px;letter-spacing:3px;color:var(--faint)}
+  #title{position:absolute;top:34px;left:0;width:620px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-size:34px;font-weight:700;color:var(--ink)}
+  #folder{position:absolute;top:78px;left:0;font-size:16px;color:var(--faint)}
+  #state{position:absolute;top:112px;left:0;font-size:58px;font-weight:700;letter-spacing:8px;display:flex;align-items:center;gap:18px}
+  #dot{width:22px;height:22px;border-radius:50%;background:var(--blue);box-shadow:0 0 16px var(--glow);flex:none}
+  .work #dot{animation:pulse 1.1s ease-in-out infinite}
+  .ask #dot{background:var(--amber);box-shadow:0 0 22px var(--amber);animation:pulse .8s ease-in-out infinite}
+  .ask #state{color:var(--amber)}
+  .done #dot{background:var(--teal);box-shadow:0 0 14px var(--teal)}
+  .done #state{color:var(--teal)}
+  .error #dot{background:var(--red);box-shadow:0 0 16px var(--red)}
+  .error #state{color:var(--red)}
+  .idle #dot{background:var(--faint);box-shadow:none}
+  .idle #state{color:var(--faint)}
+  @keyframes pulse{50%{opacity:.3}}
+  #now{position:absolute;top:196px;left:0;width:620px}
+  #now .what{font-size:24px;line-height:1.3;color:var(--ink);height:64px;overflow:hidden}
+  #now .took{font-size:15px;letter-spacing:3px;color:var(--faint);margin-bottom:6px}
+  .ask #now .what{color:var(--amber)}
+  #recent{position:absolute;top:298px;left:0;width:620px}
+  .act{display:flex;gap:14px;white-space:nowrap;overflow:hidden;font-size:17px;line-height:30px;color:var(--faint)}
+  .act .st{width:88px;flex:none;color:var(--blue)}
+  .act .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .act .tm{flex:none;color:var(--faint)}
+  .act.run{color:var(--ink)}
+  .act.err .st,.act.err .lb{color:var(--red)}
+  #waiting{position:absolute;top:34px;left:0;width:620px;white-space:nowrap;font-size:34px;font-weight:700;color:var(--ink)}
+  .alert #waiting{color:var(--amber)}
+  .calm #waiting{color:var(--teal)}
+  #modelline{position:absolute;top:84px;left:0;width:620px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #ctxbar{position:absolute;top:112px;left:0;width:620px}
+  #ctxbar .track{height:8px;background:#0e1a33;border-radius:4px;overflow:hidden}
+  #ctxbar .fill{height:100%;background:var(--blue);border-radius:4px}
+  #sessions{position:absolute;top:146px;left:0;width:620px}
+  #right.lim #sessions{top:180px}
+  /* Your usage limits (account wide), from the status line data. */
+  /* Both bars always side by side: 5 hour on the left, 7 day on the right. */
+  #limits{position:absolute;top:138px;left:0;width:620px;display:flex;gap:28px}
+  .lim{flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:26px;font-size:15px;letter-spacing:1px;color:var(--faint)}
+  .lim .k{width:26px;flex:none}
+  .lim .track{flex:1;height:8px;background:#0e1a33;border-radius:4px;overflow:hidden}
+  .lim .track i{display:block;height:100%;border-radius:4px;background:var(--blue)}
+  .lim .v{width:112px;flex:none;text-align:right;color:var(--ink);white-space:nowrap}
+  /* One line of facts about the session being shown: cost, time, lines, cache, pull request. */
+  #stats{position:absolute;top:424px;left:0;width:620px;white-space:nowrap;overflow:hidden;font-size:15px;letter-spacing:1px;color:var(--faint)}
+  #stats b{color:var(--ink);font-weight:600}
+  .row{display:flex;align-items:center;gap:14px;height:48px;font-size:20px;white-space:nowrap;overflow:hidden;
+    border-left:4px solid transparent;padding-left:12px;margin-bottom:4px}
+  .row.focus{border-left-color:var(--blue);background:linear-gradient(90deg,rgba(74,140,255,.16),transparent)}
+  .row.s-ask.focus{border-left-color:var(--amber);background:linear-gradient(90deg,rgba(225,172,110,.2),transparent)}
+  .row.s-done.focus{border-left-color:var(--teal);background:linear-gradient(90deg,rgba(98,199,186,.14),transparent)}
+  .row .d{width:14px;height:14px;border-radius:50%;flex:none;background:var(--faint)}
+  .row.s-work .d{background:var(--blue);box-shadow:0 0 10px var(--glow);animation:pulse 1.4s ease-in-out infinite}
+  .row.s-ready .d{background:transparent;border:2px solid var(--blue);width:10px;height:10px}
+  .row.s-ask .d{background:var(--amber);box-shadow:0 0 12px var(--amber);animation:pulse .8s ease-in-out infinite}
+  .row.s-done .d{background:var(--teal)}
+  .row.s-error .d{background:var(--red)}
+  .row .m{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .row .n{overflow:hidden;text-overflow:ellipsis;color:var(--ink);line-height:24px}
+  .row .sub{font-size:14px;line-height:17px;letter-spacing:1px;color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+  .row .sub b{color:var(--blue);font-weight:600}
+  .row.s-idle .n{color:var(--faint)}
+  .row .w{flex:none;width:190px;text-align:right;font-size:15px;letter-spacing:2px;color:var(--faint)}
+  .row.s-ask .w{color:var(--amber)}
+  .row.s-done .w{color:var(--teal)}
+  .row.s-work .w{color:var(--blue)}
+  .row.s-error .w{color:var(--red)}
+  #more{font-size:15px;color:var(--faint);padding-left:30px}
+  #empty{position:absolute;left:0;right:0;top:200px;text-align:center;font-size:26px;color:var(--faint);display:none}
+  .none #empty{display:block}
+  .none .panel{display:none}
+</style>
+<body>
+  <canvas id="rain" width="1920" height="462"></canvas>
+  <div id="deco"></div>
+  <div id="sweep"></div>
+  <div id="map"></div>
+  <div id="youring"></div>
+  <div id="empty">Waiting for a Claude Code session. Type /lot in one.</div>
+
+  <div class="panel" id="left">
+    <div id="title"></div>
+    <div id="folder"></div>
+    <div id="state"><span id="dot"></span><span id="word"></span></div>
+    <div id="now"><div class="took" id="took"></div><div class="what" id="what"></div></div>
+    <div id="recent"></div>
+    <div id="stats"></div>
+  </div>
+
+  <div class="panel" id="right">
+    <div id="waiting"></div>
+    <div class="small" id="modelline"></div>
+    <div id="ctxbar"><div class="track"><div class="fill" id="ctxfill"></div></div></div>
+    <div id="limits"></div>
+    <div id="sessions"></div>
+  </div>
+
+<script type="module">
+import { drawMap, setupFrom } from '/map.js'
+
+// HUD blue for the map. Amber is kept for "your turn", so it means one thing.
+const setup = setupFrom({
+  theme: 'dark',
+  background: 'transparent',
+  colors: 'accent=#8fbfff, active=#cfe6ff, line=#27497f, spoke=#16294d, text=#e8f1ff, label=#9db4dc, faint=#5b6f94, node=#08101f, route=#9cc8ff, memory=#62c7ba, memoryActive=#a5e6dc, error=#e8654f',
+})
+const { t } = setup
+
+const IDLE_MS = 5 * 60 * 1000
+const GONE_MS = 6 * 60 * 60 * 1000
+const ROTATE_MS = 6000
+const PIN = (new URLSearchParams(location.search).get('pin') || '').toLowerCase() // show one session, by part of its name
+const sessions = new Map()
+// What each session's status line sends (statusline.sh): cost, context, limits, cache, pull request.
+const statuses = new Map()
+// Your usage limits belong to the account, not to a session, and a report may leave one of them out.
+// So each window keeps its last known value, whichever session sent it.
+const lastLimit = { five: null, seven: null }
+window.setStatus = s => {
+  statuses.set(s.session_id, { ...s, at: Date.now() })
+  for (const key of ['five', 'seven']) if (s.limits?.[key]) lastLimit[key] = { ...s.limits[key] }
+}
+let focusId = ''
+
+/** Blue while there is room, amber when it is filling, red when it is nearly full. */
+const level = pct => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--amber)' : 'var(--blue)')
+const hm = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m` }
+/** Time until a limit resets: minutes, hours, or days once it is more than two days away. */
+const until = ms => {
+  const m = Math.max(0, Math.round(ms / 60000))
+  return m >= 2880 ? `${Math.round(m / 1440)}d` : hm(m * 60000)
+}
+
+function statsLine(x, now) {
+  const parts = []
+  if (typeof x.cost === 'number') parts.push(`<b>$${x.cost.toFixed(2)}</b>`)
+  if (typeof x.durationMs === 'number') parts.push(`<b>${hm(x.durationMs)}</b>`)
+  if (x.added || x.removed) parts.push(`<b>+${x.added ?? 0}</b> −${x.removed ?? 0}`)
+  if (x.cache) {
+    const left = x.cache.expiresAt ? x.cache.expiresAt * 1000 - now : 0
+    parts.push(x.cache.warm && left > 0 ? `CACHE <b>${hm(left)}</b>` : 'CACHE COLD')
+  }
+  if (x.pr) parts.push(`PR #${x.pr.number} ${String(x.pr.state || '').toUpperCase()}`.trim())
+  return parts.join('  ·  ')
+}
+
+/** Your 5 hour and 7 day usage, taken from whichever session reported most recently. */
+function limitsNow(now) {
+  if (!lastLimit.five && !lastLimit.seven) return ''
+  const row = (key, w) => {
+    // No value yet: an empty bar, so the two bars never move about.
+    if (!w) return `<div class="lim"><span class="k">${key}</span><span class="track"></span><span class="v">--</span></div>`
+    // Once its reset time has passed, the window is empty again until a new report says otherwise.
+    const over = w.resetsAt && w.resetsAt * 1000 < now
+    const pct = over ? 0 : Math.min(100, Math.max(0, Math.round(w.pct ?? 0)))
+    const reset = w.resetsAt && !over ? ` · ${until(w.resetsAt * 1000 - now)}` : ''
+    return `<div class="lim"><span class="k">${key}</span><span class="track"><i style="width:${pct}%;background:${level(pct)}"></i></span><span class="v">${pct}%${reset}</span></div>`
+  }
+  return row('5H', lastLimit.five) + row('7D', lastLimit.seven)
+}
+const $ = id => document.getElementById(id)
+
+/** A ring leaves the centre for each new thing the shown session does. */
+function ripple(entry) {
+  const ring = document.createElement('div')
+  ring.className = `ripple${entry.station === 'you' ? ' you' : ''}`
+  document.body.append(ring)
+  setTimeout(() => ring.remove(), 1400)
+}
+
+// ---- the HUD rings around the map (static) -------------------------------------------------
+const polar = (cx, cy, r, deg) => [cx + r * Math.cos(deg * Math.PI / 180), cy + r * Math.sin(deg * Math.PI / 180)]
+const arc = (cx, cy, r, a, b) => {
+  const [x0, y0] = polar(cx, cy, r, a), [x1, y1] = polar(cx, cy, r, b)
+  return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${Math.abs(b - a) > 180 ? 1 : 0} ${b > a ? 1 : 0} ${x1.toFixed(1)} ${y1.toFixed(1)}`
+}
+/**
+ * The frame around the map, taken from the look of the dial theme: no outer circle any more, but
+ * rules with dots, angled lines that run into the map, brackets with ticks, a small dashed dial.
+ * Drawn once; the dial's minute arc is updated in render().
+ */
+function deco() {
+  const L = 710, R = 1210 // the brackets either side of the map
+  const tick = (x, y, dir) => `<line x1="${x}" y1="${y}" x2="${x + dir * 10}" y2="${y}" stroke="var(--ring)" stroke-width="2"/>`
+  const ticksAlong = x => [90, 140, 190, 231, 272, 322, 372].map(y => tick(x, y, x < 960 ? 1 : -1)).join('')
+  // One bracket: a line with caps, that the map sits between.
+  const bracket = (x, dir) => `
+    <path d="M${x + dir * 22} 44 H${x} V418 H${x + dir * 22}" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    ${ticksAlong(x)}
+    <circle cx="${x}" cy="44" r="4" fill="var(--blue)"/><circle cx="${x}" cy="418" r="4" fill="var(--blue)"/>`
+  // Lines that run from the top and bottom rules into the brackets, like the theme's angled lines.
+  // Kept above and below the text columns, so no line ever runs through a title.
+  const feeds = `
+    <path d="M${L - 24} 16 L${L} 44" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M${R + 24} 16 L${R} 44" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M${L - 20} 446 L${L} 418" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M${R + 20} 446 L${R} 418" fill="none" stroke="var(--ring)" stroke-width="2"/>`
+  const rules = `
+    <line x1="64" y1="446" x2="${L - 20}" y2="446" stroke="var(--ring)" stroke-width="2"/>
+    <line x1="${R + 20}" y1="446" x2="1856" y2="446" stroke="var(--ring)" stroke-width="2"/>
+    <line x1="64" y1="16" x2="${L - 24}" y2="16" stroke="var(--ring)" stroke-width="2"/>
+    <line x1="${R + 24}" y1="16" x2="1856" y2="16" stroke="var(--ring)" stroke-width="2"/>
+    <circle cx="64" cy="16" r="4" fill="var(--blue)"/><circle cx="1856" cy="16" r="4" fill="var(--blue)"/>`
+  // Corner marks, and the dashed dial of the theme (it shows the minute).
+  const corners = `
+    <path d="M24 46 V24 H46" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M1896 46 V24 H1874" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M24 416 V438 H46" fill="none" stroke="var(--ring)" stroke-width="2"/>
+    <path d="M1896 416 V438 H1874" fill="none" stroke="var(--ring)" stroke-width="2"/>`
+  const dial = `
+    <circle cx="1822" cy="52" r="22" fill="none" stroke="var(--ring)" stroke-width="2" stroke-dasharray="3 5"/>
+    <path id="minute" d="" fill="none" stroke="var(--blue)" stroke-width="3"/>
+    <circle cx="1822" cy="52" r="3.5" fill="var(--blue)"/>`
+  $('deco').innerHTML = `<svg width="1920" height="462" viewBox="0 0 1920 462">
+    ${rules}${feeds}${bracket(L, 1)}${bracket(R, -1)}${corners}${dial}
+    <text id="clock" x="960" y="22" font-size="14" letter-spacing="3" fill="var(--faint)" text-anchor="middle"
+      font-family="ui-monospace,SFMono-Regular,Menlo,monospace"></text></svg>`
+}
+deco()
+
+/** The little dial and the clock at the top follow the time. */
+function tickClock(now) {
+  const d = new Date(now)
+  $('minute').setAttribute('d', arc(1822, 52, 22, -90, -90 + (d.getMinutes() + d.getSeconds() / 60) / 60 * 359.5))
+  $('clock').textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} / ${d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}`
+}
+
+// ---- what state a session is in -----------------------------------------------------------
+function titleOf(s) {
+  if (s.title) return s.title
+  const folder = (s.cwd || '').split('/').filter(Boolean).pop() || 'session'
+  return `${folder} · ${(s.session || '').slice(0, 4)}`
+}
+
+function stateOf(s, now) {
+  const entries = s.board.entries
+  const last = entries[entries.length - 1]
+  // Your turn: the model asked a question and is held until you answer (a "you" row still open).
+  // Done: the answer is ready. It wants a look, but nothing is blocked on you.
+  const fromModel = !!last && last.station === 'you' && last.from !== 'inbound'
+  const ask = fromModel && last.status === 'run'
+  const done = fromModel && !ask && last.mark === 'done'
+  const open = entries.filter(e => e.status === 'run')
+  const running = open.filter(e => e.station !== 'model').pop() ?? open.pop()
+  const tools = entries.filter(e => e.station !== 'model' && e.station !== 'you')
+  const lastTool = tools[tools.length - 1]
+  let kind = 'ready'
+  if (ask) kind = 'ask'
+  else if (done) kind = 'done'
+  else if (running) kind = 'work'
+  else if (lastTool && lastTool.status === 'err' && now - (lastTool.endedAt ?? 0) < 60_000) kind = 'error'
+  else if (now - s.at > IDLE_MS) kind = 'idle'
+  return { kind, running, lastTool, turnSince: ask || done ? last.startedAt : 0 }
+}
+
+const WORDS = { ask: 'YOUR TURN', done: 'DONE', work: 'WORKING', error: 'FAILED', idle: 'IDLE', ready: 'READY' }
+const SHORT = { ask: 'YOUR TURN', done: 'DONE', work: 'WORKING', error: 'FAILED', idle: 'IDLE', ready: 'READY' }
+
+function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+function ago(ms) { const s = Math.round(ms / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago` }
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+
+function render() {
+  const now = Date.now()
+  tickClock(now)
+  for (const [id, s] of sessions) if (now - s.at > GONE_MS) sessions.delete(id)
+  const items = [...sessions.values()].map(s => ({ s, st: stateOf(s, now) }))
+  document.body.classList.toggle('none', items.length === 0)
+  if (items.length === 0) return
+
+  // The one to look at. Sessions waiting for you (longest first) and sessions at work take turns,
+  // so the alert stays up and the working one still shows its movement. With neither, the latest.
+  const waiting = items.filter(x => x.st.kind === 'ask').sort((a, b) => a.st.turnSince - b.st.turnSince)
+  const finished = items.filter(x => x.st.kind === 'done')
+  const working = items.filter(x => x.st.kind === 'work').sort((a, b) => b.s.at - a.s.at)
+  const latest = [...items].sort((a, b) => b.s.at - a.s.at)
+  const candidates = [...waiting, ...working]
+  const pinned = PIN ? items.find(x => titleOf(x.s).toLowerCase().includes(PIN)) : null
+  const focus = pinned ?? (candidates.length > 1 ? candidates[Math.floor(now / ROTATE_MS) % candidates.length] : candidates[0] ?? latest[0])
+  const { s, st } = focus
+  focusId = s.session
+
+  document.body.className = [st.kind, waiting.length > 0 ? 'alert' : finished.length > 0 ? 'calm' : ''].join(' ')
+  // The "You" node of the map lights up only when something really is waiting on you.
+  $('youring').style.display = st.kind === 'ask' ? 'block' : 'none'
+
+  // Centre: the map of the focus session.
+  $('map').innerHTML = drawMap(s.board, now, setup)
+
+  // Left: what it is doing.
+  const folder = (s.cwd || '').split('/').filter(Boolean).pop() || ''
+  $('title').textContent = titleOf(s)
+  $('folder').textContent = s.title ? folder : ''
+  $('word').textContent = WORDS[st.kind]
+  if (st.kind === 'ask') {
+    $('took').textContent = `WAITING FOR YOU · ${span(now - st.turnSince).toUpperCase()}`
+    $('what').textContent = s.board.entries[s.board.entries.length - 1].label
+  } else if (st.kind === 'done') {
+    $('took').textContent = `FINISHED ${ago(now - st.turnSince).toUpperCase()}`
+    $('what').textContent = 'Its answer is ready. Nothing is blocked.'
+  } else if (st.running) {
+    $('took').textContent = `${(t.stations[st.running.station] || st.running.station).toUpperCase()} · ${span(now - st.running.startedAt).toUpperCase()}`
+    $('what').textContent = st.running.label
+  } else if (st.lastTool) {
+    $('took').textContent = `LAST ACTION · ${ago(now - (st.lastTool.endedAt ?? st.lastTool.startedAt)).toUpperCase()}`
+    $('what').textContent = st.lastTool.label
+  } else { $('took').textContent = ''; $('what').textContent = '' }
+
+  // The action in progress is already shown large above, so the list holds the ones before it.
+  const acts = s.board.entries.filter(e => e.station !== 'model' && e.station !== 'you' && e.id !== st.running?.id).slice(-3).reverse()
+  // Real words for the rain: what this session just did, as file names and commands.
+  rainLabels = s.board.entries.filter(e => e.station !== 'model' && e.station !== 'you').slice(-8)
+    .map(e => String(e.label).replace(/\s+/g, ' ').trim().slice(0, 26)).filter(x => x.length > 3)
+  $('recent').innerHTML = acts.map(e => {
+    const cls = e.status === 'run' ? 'run' : e.status === 'err' ? 'err' : ''
+    const took = e.status === 'run' ? span(now - e.startedAt) : e.endedAt ? span(e.endedAt - e.startedAt) : ''
+    return `<div class="act ${cls}"><span class="st">${esc((t.stations[e.station] || e.station).toUpperCase())}</span><span class="lb">${esc(e.label)}</span><span class="tm">${took}</span></div>`
+  }).join('')
+
+  // What the status line told us about this session (cost, context, cache...), when it is recent.
+  const stat = statuses.get(s.session)
+  const fresh = stat && now - stat.at < 90_000 ? stat : null
+  $('stats').innerHTML = fresh ? statsLine(fresh, now) : ''
+
+  // Right: model, context, your usage limits, and every session.
+  const ctx = fresh?.ctx ?? s.board.context
+  $('modelline').textContent = [fresh?.model ?? s.board.model, ctx != null ? `${Math.round(ctx)}% CONTEXT` : ''].filter(Boolean).join(' · ').toUpperCase()
+  const limits = limitsNow(now)
+  $('limits').innerHTML = limits
+  $('right').classList.toggle('lim', limits !== '')
+  $('waiting').textContent = waiting.length > 0 ? `${waiting.length} WAITING FOR YOU`
+    : finished.length > 0 ? `${finished.length} ${finished.length === 1 ? 'ANSWER' : 'ANSWERS'} READY`
+    : `${items.length} ${items.length === 1 ? 'SESSION' : 'SESSIONS'}`
+  const pct = ctx != null ? Math.min(100, Math.max(0, ctx)) : 0
+  $('ctxfill').style.width = `${pct}%`
+  $('ctxfill').style.background = level(pct)
+  $('ctxbar').style.display = ctx != null ? 'block' : 'none'
+
+  const order = { ask: 0, work: 1, error: 2, done: 3, ready: 4, idle: 5 }
+  const sorted = [...items].sort((a, b) => order[a.st.kind] - order[b.st.kind] || b.s.at - a.s.at)
+  const shown = sorted.slice(0, 5)
+  $('sessions').innerHTML = shown.map(x => {
+    const w = x.st.kind === 'ask' || x.st.kind === 'done' ? `${SHORT[x.st.kind]} ${span(now - x.st.turnSince)}` : SHORT[x.st.kind]
+    // Cost and how long it has been open, from the session's own status line.
+    const info = statuses.get(x.s.session)
+    const sub = info
+      ? [typeof info.cost === 'number' ? `<b>$${info.cost.toFixed(2)}</b>` : '', typeof info.durationMs === 'number' ? hm(info.durationMs) : ''].filter(Boolean).join(' · ')
+      : ''
+    return `<div class="row s-${x.st.kind}${x === focus ? ' focus' : ''}"><span class="d"></span><span class="m"><span class="n">${esc(titleOf(x.s))}</span><span class="sub">${sub || '&nbsp;'}</span></span><span class="w">${esc(w)}</span></div>`
+  }).join('') + (sorted.length > shown.length ? `<div id="more">+ ${sorted.length - shown.length} more</div>` : '')
+}
+
+// ---- the rain behind everything ------------------------------------------------------------
+// Falling code, like the film, with three differences that make it carry information:
+//   - some streams spell real things the shown session just did (file names, commands) down the screen
+//   - it falls faster while the session works and slows to a drift when nothing happens
+//   - it turns amber while something is waiting for you
+let rainLabels = []
+// Off unless the page is opened with ?rain=1 (lcd.cjs: RAIN=1).
+const rain = (() => {
+  if (new URLSearchParams(location.search).get('rain') !== '1') { $('rain').remove(); return }
+  document.body.dataset.rain = '1'
+  const ctx = $('rain').getContext('2d')
+  const W = 1920, H = 462, size = 16, cols = Math.floor(W / size), rows = Math.ceil(H / size)
+  const kana = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:.=*+-<>'
+  const pick = s => s[Math.floor(Math.random() * s.length)]
+  const fresh = first => ({
+    row: first ? -Math.floor(Math.random() * rows * 1.3) : -Math.floor(Math.random() * 5),
+    acc: Math.random(),
+    rate: 0.6 + Math.random() * 0.9,
+    text: rainLabels.length > 0 && Math.random() < 0.3 ? pick(rainLabels) : null,
+    at: 0,
+    last: '',
+  })
+  const streams = Array.from({ length: cols }, () => fresh(true))
+  ctx.fillStyle = '#02040a'
+  ctx.fillRect(0, 0, W, H)
+  ctx.font = `${size}px ui-monospace, SFMono-Regular, Menlo, monospace`
+  ctx.textBaseline = 'top'
+  let before = performance.now()
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - before) / 1000)
+    before = now
+    const cls = document.body.classList
+    const speed = cls.contains('work') ? 1 : cls.contains('ask') ? 0.7 : 0.35
+    const rgb = cls.contains('alert') ? '225,172,110' : '110,170,255'
+    ctx.fillStyle = 'rgba(2,4,10,.04)' // the fade that leaves each stream its trail
+    ctx.fillRect(0, 0, W, H)
+    for (let c = 0; c < cols; c++) {
+      const s = streams[c]
+      s.acc += dt * 9 * s.rate * speed
+      while (s.acc >= 1) {
+        s.acc -= 1
+        // The old head settles to the stream's own colour; the new head is brighter.
+        if (s.last && s.row - 1 >= 0 && s.row - 1 < rows) {
+          ctx.fillStyle = '#02040a'
+          ctx.fillRect(c * size, (s.row - 1) * size, size, size)
+          ctx.fillStyle = `rgba(${rgb},.85)`
+          ctx.fillText(s.last, c * size, (s.row - 1) * size)
+        }
+        if (s.row >= 0 && s.row < rows) {
+          s.last = s.text ? s.text[s.at++ % s.text.length] : pick(kana)
+          ctx.fillStyle = 'rgba(225,238,255,.95)'
+          ctx.fillText(s.last, c * size, s.row * size)
+        } else s.last = ''
+        s.row++
+        if (s.row > rows + 10) Object.assign(s, fresh(false))
+      }
+    }
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+})()
+
+const stream = new EventSource('/stream')
+stream.onmessage = m => {
+  const e = JSON.parse(m.data)
+  if (e.closed) sessions.delete(e.session)
+  else {
+    if (e.session === focusId) {
+      const before = new Set((sessions.get(e.session)?.board.entries ?? []).map(x => x.id))
+      const fresh = e.board.entries.filter(x => !before.has(x.id) && x.station !== 'model')
+      if (before.size > 0) fresh.slice(-3).forEach(ripple)
+    }
+    sessions.set(e.session, e)
+  }
+  render()
+}
+setInterval(render, 250)
+render()
+</script>
+</body>
+</html>

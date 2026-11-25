@@ -1,0 +1,13 @@
+{
+  "name": "bar-screen",
+  "version": "0.1.0",
+  "description": "A live Claude Code attention board for the Thermalright Trofeo Vision 9.16 bar screen",
+  "private": true,
+  "scripts": {
+    "start": "node lcd.cjs",
+    "preview": "node lcd.cjs --preview"
+  },
+  "dependencies": {
+    "playwright": "1.59.1"
+  }
+}
