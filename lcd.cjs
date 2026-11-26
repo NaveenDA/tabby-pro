@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shows the live Claude Code work map on the Trofeo Vision bar screen (1920x462).
+ * Tabby Pro: shows the live Claude Code work map on the Trofeo Vision bar screen (1920x462).
  *
  * Loads lcd.html on the work map server's own address (so it can use the server's
  * stream and map.js), takes a picture about 12 times a second and sends it to the screen
@@ -47,7 +47,7 @@ const DESIGN_TOUR = Number(process.env.DESIGN_TOUR || 0); // seconds per design:
 const statusCache = new Map(); // the latest status line data per session, so a design can be given it straight after it loads
 // The CPU and memory dial (the "circular" HUD): the screen fades to it now and then. Its artwork is a third party's
 // theme, so it is not in this repo. Put dial.webm and dial-mask.png in ASSET_DIR (see the README); without them there is no dial.
-const ASSET_DIR = path.join(os.homedir(), '.cache', 'bar-screen');
+const ASSET_DIR = path.join(os.homedir(), '.cache', 'tabby-pro');
 const run = promisify(execFile);
 
 // Settings for this machine, kept out of git: config.local.json next to this file. Environment variables win over it.
@@ -59,12 +59,29 @@ try {
   // No config file: the defaults apply.
 }
 // The extra views fade in over the board now and then, one at a time, in this order.
-const VIEWS = process.env.VIEWS ?? config.views ?? 'dial,flip,review';
+const VIEWS = process.env.VIEWS ?? config.views ?? 'dial,flip,calendar,review,sprint';
 const VIEW_EVERY = Number(process.env.VIEW_EVERY ?? process.env.DIAL_EVERY ?? config.viewEvery ?? 60); // seconds from one to the next; 0 turns them off
 const VIEW_FOR = Number(process.env.VIEW_FOR ?? process.env.DIAL_FOR ?? config.viewFor ?? 10); // seconds each stays up
 const PR_OWNER = process.env.PR_OWNER ?? config.prOwner ?? ''; // the GitHub organisation or user whose pull requests are counted
 const SHOW = process.env.SHOW ?? (process.env.DIAL === 'show' ? 'dial' : ''); // keep one extra view up, to look at it
-const OUT_DIR = path.join(os.tmpdir(), 'bar-screen');
+// How often the outside numbers are fetched. A little out of date is fine, so the default is gentle.
+const PULLS_EVERY = Number(process.env.PULLS_EVERY ?? config.pullsEvery ?? 10) * 60000; // GitHub pull request counts, in minutes
+// The Notion sprint board. The token is a read-only Notion integration shared with the board. It is read from NOTION_TOKEN or from
+// ~/.config/tabby-pro/notion-token and is never put in this repo. The two ids are the data sources of the board's Sprints and Tasks databases.
+const NOTION = {
+  base: process.env.NOTION_API_BASE ?? 'https://api.notion.com/v1',
+  sprintsId: process.env.NOTION_SPRINTS_ID ?? config.notion?.sprintsId ?? '',
+  tasksId: process.env.NOTION_TASKS_ID ?? config.notion?.tasksId ?? '',
+  userId: config.notion?.userId ?? '', // your Notion user id, to count the tasks assigned to you (optional)
+  every: Number(process.env.NOTION_EVERY ?? config.notion?.every ?? 10) * 60000,
+};
+// Slack and email counts for the corners of the dial. Anything can write this file: { "slack": 3, "mail": 12 }.
+const COUNTS_FILE = process.env.COUNTS_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'counts.json');
+// Today's work calendar. Anything can write this file; the screen only reads it. See the README for its shape.
+// On a screen other people can see, set "calendar": { "showTitles": false } in config.local.json to show "Meeting" instead of the title.
+const CALENDAR_FILE = process.env.CALENDAR_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'calendar.json');
+const CALENDAR_TITLES = config.calendar?.showTitles !== false;
+const OUT_DIR = path.join(os.tmpdir(), 'tabby-pro');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (...args) => console.log(new Date().toISOString().slice(11, 19), ...args);
@@ -86,6 +103,32 @@ async function apiIsUp() {
   } catch {
     return false;
   }
+}
+
+/**
+ * The page and its map script come from the work map server (port 47321). If nobody has started it (normally `/lot` does), start it
+ * here, so the screen never loads an empty page. It is left running on its own: Claude Code sessions use it too.
+ * The script's place can be set with workMapServer in config.local.json or WORK_MAP_SERVER.
+ */
+async function ensureWorkMap() {
+  const up = async () => {
+    try {
+      return (await fetch(`${WORK_MAP_URL}/map.js`, { signal: AbortSignal.timeout(1500) })).ok;
+    } catch {
+      return false;
+    }
+  };
+  if (await up()) return;
+  const script = process.env.WORK_MAP_SERVER ?? config.workMapServer
+    ?? path.join(__dirname, '..', 'claude', 'plugins', 'work-map-live', 'server', 'server.mjs');
+  log(`starting the work map server: ${script}`);
+  const logFile = require('node:fs').openSync(path.join(os.homedir(), 'Library', 'Logs', 'tabby-pro-map.log'), 'a');
+  spawn(process.execPath, [script], { detached: true, stdio: ['ignore', logFile, logFile] }).unref();
+  for (let i = 0; i < 20; i += 1) {
+    if (await up()) return;
+    await sleep(500);
+  }
+  log('the work map server did not start; the screen will stay empty until it does');
 }
 
 async function ensureApi() {
@@ -132,6 +175,19 @@ async function openPage(browser) {
         const body = await fs.readFile(path.join(__dirname, 'designs', name));
         const type = name.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8';
         await route.fulfill({ status: 200, contentType: type, body });
+      } catch {
+        await route.fulfill({ status: 404, body: 'not found' });
+      }
+    },
+  );
+  // The running cat frames, from assets/runner/.
+  await page.route(
+    (url) => url.origin === origin && url.pathname.startsWith('/runner/'),
+    async (route) => {
+      const name = path.basename(new URL(route.request().url()).pathname);
+      try {
+        const body = await fs.readFile(path.join(__dirname, 'assets', 'runner', name));
+        await route.fulfill({ status: 200, contentType: 'image/png', body });
       } catch {
         await route.fulfill({ status: 404, body: 'not found' });
       }
@@ -207,7 +263,266 @@ function startPulls(page) {
     }
   };
   push();
-  return setInterval(push, 180000);
+  return setInterval(push, PULLS_EVERY);
+}
+
+// ---- the current Notion sprint -------------------------------------------------------------------
+function notionToken() {
+  if (process.env.NOTION_TOKEN) return process.env.NOTION_TOKEN.trim();
+  try {
+    return require('node:fs').readFileSync(path.join(os.homedir(), '.config', 'tabby-pro', 'notion-token'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+async function notionQuery(token, dataSourceId, body) {
+  const response = await fetch(`${NOTION.base}/data_sources/${dataSourceId}/query`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Notion-Version': '2025-09-03', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error(`Notion answered ${response.status}`);
+  return response.json();
+}
+
+const STATUS_ORDER = ['Not Started', "Today's Top 3 Priority", 'In Progress', 'In Review', 'Done'];
+
+/** The sprint whose "Sprint status" is Current (Notion moves that on every week), and its tasks counted per status. */
+async function readSprint(token) {
+  const found = await notionQuery(token, NOTION.sprintsId, { filter: { property: 'Sprint status', status: { equals: 'Current' } }, page_size: 1 });
+  const page = found.results?.[0];
+  if (!page) return { none: true, at: Date.now() };
+  const props = page.properties ?? {};
+  const sprint = {
+    name: (props['Sprint name']?.title ?? []).map((t) => t.plain_text).join('') || 'Sprint',
+    start: props.Dates?.date?.start ?? null,
+    end: props.Dates?.date?.end ?? props.Dates?.date?.start ?? null,
+  };
+  const tasks = [];
+  let cursor;
+  for (let i = 0; i < 5; i += 1) {
+    const body = { filter: { property: 'Sprint', relation: { contains: page.id } }, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) };
+    const batch = await notionQuery(token, NOTION.tasksId, body);
+    tasks.push(...(batch.results ?? []));
+    if (!batch.has_more) break;
+    cursor = batch.next_cursor;
+  }
+  const counts = new Map(STATUS_ORDER.map((name) => [name, 0]));
+  let total = 0;
+  let done = 0;
+  let urgentOpen = 0;
+  let bugsOpen = 0;
+  const points = { done: 0, total: 0 };
+  const mine = { n: 0, done: 0, tasks: [] };
+  for (const task of tasks) {
+    const p = task.properties ?? {};
+    const status = p.Status?.status?.name ?? 'Not Started';
+    if (status === 'Archived') continue;
+    total += 1;
+    const isDone = status === 'Done';
+    if (isDone) done += 1;
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+    const estimate = Number(p.Estimates?.select?.name);
+    if (Number.isFinite(estimate)) {
+      points.total += estimate;
+      if (isDone) points.done += estimate;
+    }
+    if (!isDone && p.Priority?.select?.name === 'Urgent') urgentOpen += 1;
+    if (!isDone && (p.Type?.select?.name ?? '').includes('Bug')) bugsOpen += 1;
+    if (NOTION.userId && (p.Assignee?.people ?? []).some((person) => person.id === NOTION.userId)) {
+      mine.n += 1;
+      if (isDone) mine.done += 1;
+      // Your own tasks, for the sprint view. Names and due dates only; nothing else leaves Notion.
+      mine.tasks.push({
+        name: (p['Task name']?.title ?? []).map((t) => t.plain_text).join('') || 'Untitled',
+        status,
+        priority: p.Priority?.select?.name ?? null,
+        est: Number.isFinite(estimate) ? estimate : null,
+        due: p.Due?.date?.start ?? null,
+        type: p.Type?.select?.name ?? null,
+        created: task.created_time ?? null,
+      });
+    }
+  }
+  return {
+    sprint,
+    byStatus: [...counts].map(([name, n]) => ({ name, n })),
+    total, done, urgentOpen, bugsOpen, points,
+    mine: NOTION.userId ? mine : null,
+    at: Date.now(),
+  };
+}
+
+/** Ask Notion every ten minutes. With no token, or no ids, the sprint view is simply not shown. */
+function startSprint(page) {
+  const token = notionToken();
+  if (!token || !NOTION.sprintsId || !NOTION.tasksId) {
+    // No Notion token: show whatever is in SPRINT_FILE (~/.cache/tabby-pro/sprint.json), if anything is. Anything can write that
+    // file, in the shape readSprint returns. It is shown as it is and not refreshed, so it goes stale; the page says how old it is.
+    const file = process.env.SPRINT_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'sprint.json');
+    const pushFile = async () => {
+      try {
+        await page.evaluate((s) => window.setSprint?.(s), JSON.parse(await fs.readFile(file, 'utf8')));
+      } catch {
+        // No file, or not valid JSON: there is no sprint view.
+      }
+    };
+    pushFile();
+    return setInterval(pushFile, 60000);
+  }
+  let lastError = '';
+  const push = async () => {
+    try {
+      await page.evaluate((s) => window.setSprint?.(s), await readSprint(token));
+      lastError = '';
+    } catch (error) {
+      if (error.message !== lastError) log('sprint:', error.message);
+      lastError = error.message;
+    }
+  };
+  push();
+  return setInterval(push, NOTION.every);
+}
+
+/** Hand the page the Slack and email counts from COUNTS_FILE every 30 seconds. No file means no counters. */
+function startCounts(page) {
+  const push = async () => {
+    try {
+      await page.evaluate((c) => window.setCounts?.(c), JSON.parse(await fs.readFile(COUNTS_FILE, 'utf8')));
+    } catch {
+      // No file yet, or not valid JSON: the corners stay empty.
+    }
+  };
+  push();
+  return setInterval(push, 30000);
+}
+
+/**
+ * Fetch the weather for config.weather { lat, lon, name } from Open-Meteo (free, no key) every 20 minutes and hand it to the page.
+ * Only the coordinates leave this machine. Without config.weather there is no weather tile.
+ */
+function startWeather(page) {
+  const place = config.weather;
+  if (!place || typeof place.lat !== 'number' || typeof place.lon !== 'number') return null;
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
+    '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1';
+  const push = async () => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      const data = await response.json();
+      const weather = {
+        at: Date.now(),
+        name: String(place.name ?? '').toUpperCase(),
+        temp: data.current.temperature_2m,
+        code: data.current.weather_code,
+        high: data.daily.temperature_2m_max[0],
+        low: data.daily.temperature_2m_min[0],
+        rain: data.daily.precipitation_probability_max?.[0] ?? 0,
+      };
+      await page.evaluate((w) => window.setWeather?.(w), weather);
+    } catch {
+      // Offline or the service is down: the tile keeps its last reading for up to three hours, then goes.
+    }
+  };
+  push();
+  return setInterval(push, 20 * 60000);
+}
+
+/** Hand the page today's calendar from CALENDAR_FILE every minute. No file means no calendar view. */
+function startCalendar(page) {
+  // With config.calendar.apple (a list of calendar names, see `swift calendar.swift --list`) the Mac's own Calendar is read
+  // every 5 minutes into CALENDAR_FILE. It is local, so it costs nothing and has no rate limit.
+  // A CALENDAR_FILE set by hand (to try the view with made-up days) is never overwritten.
+  const apple = process.env.CALENDAR_FILE ? null : config.calendar?.apple;
+  const binary = path.join(os.homedir(), '.cache', 'tabby-pro', 'calendar-bin');
+  let ready = false;
+  const refresh = async () => {
+    if (!Array.isArray(apple) || apple.length === 0) return;
+    try {
+      if (!ready) {
+        await run('swiftc', ['-O', path.join(__dirname, 'calendar.swift'), '-o', binary], { timeout: 120000 });
+        ready = true;
+      }
+      const { stdout } = await run(binary, apple, { timeout: 30000 });
+      JSON.parse(stdout);
+      await fs.writeFile(CALENDAR_FILE, stdout);
+    } catch (error) {
+      log('calendar refresh failed:', String(error.message ?? error).split('\n')[0]);
+    }
+  };
+  const push = async () => {
+    try {
+      const data = JSON.parse(await fs.readFile(CALENDAR_FILE, 'utf8'));
+      if (!CALENDAR_TITLES) data.events = (data.events ?? []).map((event) => ({ ...event, title: 'Meeting' }));
+      await page.evaluate((c) => window.setCalendar?.(c), data);
+    } catch {
+      // No file yet, or not valid JSON: there is no calendar view until there is.
+    }
+  };
+  let tick = 0;
+  const step = async () => {
+    if (tick % 5 === 0) await refresh();
+    tick += 1;
+    await push();
+  };
+  step();
+  return setInterval(step, 60000);
+}
+
+/** Tell the page every two seconds whether the Mac's screen is locked, so it can show the flip clock. Mac only. */
+function startLockWatch(page) {
+  const binary = path.join(os.homedir(), '.cache', 'tabby-pro', 'locked-bin');
+  let ready = false;
+  let last = null;
+  const check = async () => {
+    try {
+      if (!ready) {
+        await run('swiftc', ['-O', path.join(__dirname, 'locked.swift'), '-o', binary], { timeout: 120000 });
+        ready = true;
+      }
+      const { stdout } = await run(binary, [], { timeout: 5000 });
+      const locked = stdout.trim() === '1';
+      if (locked !== last) {
+        last = locked;
+        await page.evaluate((on) => window.setLocked?.(on), locked);
+      }
+    } catch {
+      // Not a Mac, or the check failed: the screen behaves as if unlocked.
+    }
+  };
+  check();
+  return setInterval(check, 2000);
+}
+
+/**
+ * What to show on the screen, chosen in the Tabby Pro menu and kept in ~/.config/tabby-pro/show.json. Read every 3 seconds and
+ * handed to the page when it changes. No file means everything is shown.
+ */
+function startShow(page) {
+  const file = process.env.SHOW_FILE ?? path.join(os.homedir(), '.config', 'tabby-pro', 'show.json');
+  let last = null;
+  const push = async () => {
+    let text = '';
+    try {
+      text = await fs.readFile(file, 'utf8');
+    } catch {
+      // No file: everything is shown.
+    }
+    if (text === last) return;
+    last = text;
+    let data = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      return; // half written: try again in 3 seconds
+    }
+    await page.evaluate((s) => window.setShow?.(s), data).catch(() => {});
+  };
+  push();
+  return setInterval(push, 3000);
 }
 
 /** Send the page fresh numbers every two seconds. */
@@ -292,6 +607,9 @@ function startStatusReceiver(page) {
       try {
         const picked = pickStatus(JSON.parse(body));
         if (picked.session_id) statusCache.set(picked.session_id, picked);
+        if (process.env.DEBUG_LIMITS && picked.limits) {
+          log('limits', String(picked.session_id).slice(0, 8), '5h', picked.limits.five?.pct, picked.limits.five?.resetsAt, '7d', picked.limits.seven?.pct, picked.limits.seven?.resetsAt);
+        }
         if (picked.session_id) await page.evaluate((s) => window.setStatus?.(s), picked).catch(() => {});
         res.writeHead(204).end();
       } catch {
@@ -307,6 +625,7 @@ function startStatusReceiver(page) {
 async function main() {
   const preview = process.argv.includes('--preview');
   await fs.mkdir(OUT_DIR, { recursive: true });
+  await ensureWorkMap(); // before the page opens: the page loads its map script from this server
   const browser = await chromium.launch();
   const page = await openPage(browser);
   page.on('pageerror', (error) => log('page error:', error.message));
@@ -314,8 +633,10 @@ async function main() {
   if (preview) {
     const previewSensors = startSensors(page);
     const previewPulls = startPulls(page);
+    const previewOthers = [startSprint(page), startCounts(page), startCalendar(page), startWeather(page), startShow(page)];
     await page.waitForTimeout(Number(process.env.PREVIEW_WAIT_MS || 2000));
     clearInterval(previewSensors);
+    for (const timer of previewOthers) if (timer) clearInterval(timer);
     if (previewPulls) clearInterval(previewPulls);
     // A few pictures a moment apart, to see that things move.
     for (let i = 0; i < 3; i += 1) {
@@ -331,12 +652,22 @@ async function main() {
   const receiver = startStatusReceiver(page);
   const sensorTimer = startSensors(page);
   const pullsTimer = startPulls(page);
+  const otherTimers = [startSprint(page), startCounts(page), startCalendar(page), startWeather(page), startLockWatch(page), startShow(page)];
   let stopping = false;
   const shutdown = async () => {
     stopping = true;
     receiver.close();
     clearInterval(sensorTimer);
     if (pullsTimer) clearInterval(pullsTimer);
+    for (const timer of otherTimers) if (timer) clearInterval(timer);
+    // Leave the screen black. The screen keeps showing its last picture otherwise, so stopping would look as if nothing happened.
+    try {
+      await sleep(400); // let a picture that is on its way land first
+      await page.setContent('<body style="margin:0;background:#000"></body>');
+      await sendPicture(await page.screenshot({ type: 'jpeg', quality: 80 }));
+    } catch {
+      // The screen is gone or the API is down: nothing to blank.
+    }
     await browser.close().catch(() => {});
     apiProcess?.kill();
     process.exit(0);

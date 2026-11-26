@@ -1,6 +1,6 @@
-# bar-screen
+# Tabby Pro
 
-A live attention board for Claude Code, shown on a small USB bar screen on your desk.
+Tabby Pro is a live attention board for Claude Code, shown on a small USB bar screen on your desk. The screen, the feed (`lcd.cjs`) and the menu bar app are all called Tabby Pro.
 
 It answers one question at a glance: **what is Claude Code doing, and does any session need me?**
 
@@ -38,7 +38,7 @@ Then add the status line, so each session reports its cost, context and usage. I
 ```json
 "statusLine": {
   "type": "command",
-  "command": "/full/path/to/bar-screen/statusline.sh",
+  "command": "/full/path/to/tabby-pro/statusline.sh",
   "refreshInterval": 5
 }
 ```
@@ -81,18 +81,24 @@ Most of the time the screen shows the board. Every minute it fades to one extra 
 
 - **Flip clock:** hours, minutes and seconds on split-flap tiles, with the date.
 - **Review queue:** how many pull requests wait for your review (amber when above zero) and how many of yours are open, with how many are drafts. Counts only, never titles. Needs `gh` logged in and your organisation in `config.local.json`: `{ "prOwner": "your-org" }`. That file stays out of git. Without it this view is skipped.
+- **Calendar:** the next meeting with a countdown (amber in the last ten minutes and while you are in one), who and how many, what comes after it, and today as a strip with a marker for now, plus the agenda. In the ten minutes before a meeting it takes a slot of its own every minute. It reads `~/.cache/tabby-pro/calendar.json`: `{ "at": <ms since 1970>, "events": [ { "title": "Daily Huddle", "start": "2026-11-26T10:00:00Z", "end": "2026-11-26T10:30:00Z", "allDay": false, "people": 8, "video": true } ] }`. Anything can write that file, and whatever writes it decides which calendar is shown, so point it at your work calendar only. A file not refreshed for 12 hours is ignored. On a screen others can see, set `"calendar": { "showTitles": false }` in `config.local.json` to show "Meeting" instead of titles.
+- **Sprint:** the current Notion sprint: days left, how far through it you are, tasks done, points, urgent and bug tasks not done, and the tasks counted per status. It finds the sprint whose "Sprint status" is Current, so it follows the board week to week with no change here. Needs a read-only Notion integration shared with the board. Put its token in `~/.config/tabby-pro/notion-token` (or `NOTION_TOKEN`), and the two database ids under `notion` in `config.local.json`: `{ "notion": { "sprintsId": "...", "tasksId": "...", "userId": "optional, to count your own tasks" } }`. Without them this view is skipped.
 - **CPU and memory dial** (below).
+
+GitHub and Notion are fetched every 10 minutes (`pullsEvery`, `notion.every` in minutes). A little out of date is fine for a desk screen.
 
 ## The CPU and memory dial (optional)
 
 A dial with this Mac's CPU and memory use.
 
-The dial's artwork is a theme shared by someone else, so it is not in this repo. To turn it on, put two files in `~/.cache/bar-screen/`:
+The dial's artwork is a theme shared by someone else, so it is not in this repo. To turn it on, put two files in `~/.cache/tabby-pro/`:
 
 - `dial.webm`: the theme's video, 1920 x 462, in a format the browser plays. From an mp4: `ffmpeg -i dial.mp4 -an -c:v libvpx-vp9 -b:v 0 -crf 30 -pix_fmt yuv420p dial.webm`
 - `dial-mask.png`: the theme's overlay picture (the lines and the CPU and MEM words), drawn from the left edge plus 320 pixels
 
 Without them there is no dial, and nothing else changes. The numbers are drawn by the page, in the same place as the theme draws its own.
+
+**Slack and email counters.** The dial shows two small counters in its top corners when there is a count. The feed reads them from `~/.cache/tabby-pro/counts.json`, for example `{ "slack": 3, "mail": 12 }`, every 30 seconds. Anything can write that file. A key that is missing hides its corner. The amber colour means above zero.
 
 ## How it works
 

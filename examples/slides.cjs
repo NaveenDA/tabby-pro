@@ -32,7 +32,7 @@ const TRCC = process.env.TRCC_BIN || path.join(os.homedir(), '.local/bin/trcc');
 const WORK_MAP_URL = process.env.WORK_MAP_URL || 'http://127.0.0.1:47321/';
 const TICK_MS = Number(process.env.TICK_MS || 5000);
 const SLIDE_MS = Number(process.env.SLIDE_MS || 20000);
-const OUT_DIR = path.join(os.tmpdir(), 'bar-screen');
+const OUT_DIR = path.join(os.tmpdir(), 'tabby-pro');
 const MAX_CARDS = 4;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

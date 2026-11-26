@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8">
-<title>Work map, bar screen</title>
+<title>Tabby Pro</title>
 <!--
   The work map drawn for the Trofeo Vision bar screen (1920 x 462).
   Not for a normal browser window: lcd.cjs loads it at the work map server's address and
@@ -79,7 +79,118 @@
   .rmore,.rnone{font-size:16px;color:#56627a;letter-spacing:2px}
   .rkey{font-size:13px;letter-spacing:3px;color:#3d4d6d;margin-top:4px}
   .rv-foot{position:absolute;left:0;width:1920px;top:424px;text-align:center;font-size:14px;letter-spacing:5px;color:#3d4d6d}
-  #rvclock{font-family:inherit}
+  .rv-foot.stale{color:#e1ac6e} /* data that nobody has refreshed for a while: do not trust the numbers */
+
+  /* The sprint view reuses the review view's frame and panels. */
+  #sprint{background:var(--bg)}
+  /* The sprint view, for your own tasks: the task dial on the left, and on the right how the sprint is moving (time against work). */
+  #spring{position:absolute;left:60px;top:0;width:660px;height:462px}
+  #spring svg{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  #spstats{position:absolute;left:860px;top:62px;width:960px}
+  #spstats .pl{display:flex;align-items:baseline;gap:16px;margin-bottom:12px}
+  #spstats .pl b{font:700 34px/1 "DIN Alternate","DIN Condensed","Helvetica Neue",Arial,sans-serif;color:#f2f6ff}
+  #spstats .lab{font-size:13px;letter-spacing:5px;color:#7488ad}
+  #spstats .lab.sub{letter-spacing:3px}
+  #spstats .pace{margin-left:auto;font:700 34px/1 "DIN Alternate","DIN Condensed","Helvetica Neue",Arial,sans-serif;letter-spacing:3px}
+  #spstats .pace.behind{color:#e1ac6e}
+  #spstats .pace.ahead{color:#6fdc8c}
+  #spstats .pace.even{color:#7488ad}
+  #spstats .ptime{height:30px;border-radius:15px;background:#0e1a33}
+  #spstats .ptime i{display:block;height:100%;border-radius:15px;background:linear-gradient(90deg,#2b5bb8,#6aa8ff)}
+  #spstats .pwork{display:flex;gap:5px;position:relative}
+  #spstats .pwork i{flex:1;height:64px;border-radius:5px;background:#1b2748}
+  #spstats .pwork i.d{background:#6fdc8c}
+  #spstats .pwork i.a{box-shadow:inset 0 -5px 0 #4de3ff}
+  #spstats .pwork u{position:absolute;top:-14px;bottom:-14px;border-left:3px dashed #f2f6ff}
+  #spstats .padd{display:flex;align-items:baseline;gap:22px;margin-top:34px}
+  #spstats .padd b{font:700 54px/1 "DIN Alternate","DIN Condensed","Helvetica Neue",Arial,sans-serif;color:#4de3ff}
+  #spframe{position:absolute;left:0;top:0}
+  #sp-left{left:70px} #sp-right{left:1000px}
+  .sp-facts{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .sp-name{font-size:34px;font-weight:700;color:#f2f6ff;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sp-dates{font-size:16px;letter-spacing:3px;color:#7488ad;margin-bottom:10px}
+  .sp-time{height:8px;border-radius:4px;background:var(--track);overflow:hidden;margin-bottom:12px}
+  .sp-time i{display:block;height:100%;background:var(--blue)}
+  .sp-row{display:flex;justify-content:space-between;font-size:17px;color:#9db4dc;padding:6px 0;border-bottom:1px solid #101a30}
+  .sp-row b{color:#e8f1ff;font-weight:600}
+  .sp-row.hot b{color:var(--amber)}
+  .rrow.st{grid-template-columns:285px minmax(0,1fr) 34px}
+  .rrow.st .rname{font-size:16px;letter-spacing:2px;text-transform:uppercase}
+
+  /* The calendar view reuses the same frame and panels: the next meeting on the left, today's agenda on the right. */
+  #calendar{background:var(--bg)}
+  #caframe{position:absolute;left:0;top:0}
+  #ca-left{left:70px} #ca-right{left:1000px}
+  .ca-title{font-size:30px;font-weight:700;color:#f2f6ff;line-height:1.15;max-height:70px;overflow:hidden;margin-bottom:6px}
+  .ca-line{position:relative;height:62px;margin:2px 0 14px}
+  .ca-line .bar{position:absolute;left:0;right:0;top:10px;height:18px;border-radius:9px;background:var(--track)}
+  .ca-line .blk{position:absolute;top:10px;height:18px;border-radius:5px;background:var(--blue);opacity:.9}
+  .ca-line .blk.past{background:#3a4d78;opacity:.7}
+  .ca-line .blk.cur{background:var(--amber);box-shadow:0 0 12px var(--amber)}
+  .ca-line .now{position:absolute;top:2px;width:2px;height:34px;background:#e8f1ff}
+  .ca-line .hr{position:absolute;top:42px;transform:translateX(-50%);font-size:13px;letter-spacing:2px;color:#3d4d6d}
+  .crow{display:grid;grid-template-columns:172px minmax(0,1fr) 66px;gap:12px;align-items:center;font-size:19px;color:#c9d3e8}
+  .crow .t{color:#7488ad;font-variant-numeric:tabular-nums;letter-spacing:1px}
+  .crow .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .crow .d{text-align:right;color:#56627a;font-size:15px}
+  .crow.past{opacity:.4}
+  .crow.cur{color:var(--amber)} .crow.cur .t{color:var(--amber)}
+  .rv-label.amber i{background:var(--amber);box-shadow:0 0 14px var(--amber)}
+
+  /* The pet, standing on the bottom rule at the right. It always moves a little, which also keeps the picture alive.
+     idle: asleep, breathing. ready: awake, blinking, tail flicks. work: paces back and forth. ask: jumps and calls you.
+     done: a slow happy hop. error: dizzy and red. */
+  /* The pet is five frames of the RunCat365 cat runner (Apache 2.0, see NOTICE), used as a mask so it takes the colour of its state.
+     The script picks the frame: running frames in turn while it moves (faster when the CPU is busier), one still frame otherwise. */
+  #pet{position:absolute;left:0;top:397px;width:48px;height:48px;z-index:-1}
+  body{background:transparent} /* the page colour comes from html, so the pet can sit behind everything on the page */
+  #petimg{position:absolute;left:0;top:0;width:48px;height:48px;background:var(--blue);opacity:.5;
+    -webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center;transform-origin:50% 100%}
+  #petflip{transform:scaleX(var(--dir,1));transform-origin:24px 24px}
+  #petbubble{position:absolute;left:38px;top:-12px;font:700 15px/15px var(--font);color:var(--amber);opacity:0}
+  #pet.idle #petimg{animation:breathe 4s ease-in-out infinite;opacity:.6}
+  #pet.idle #petbubble{opacity:.7;color:var(--faint);animation:zzz 3.2s ease-in-out infinite}
+  #pet.idle #petbubble::before{content:"z z"}
+  @keyframes breathe{50%{transform:scaleY(1.04)}}
+  @keyframes zzz{0%{transform:translate(0,6px);opacity:0}30%{opacity:.8}100%{transform:translate(10px,-10px);opacity:0}}
+  #pet.moving #petimg{animation:none;opacity:.5}
+  #pet.moving #petbubble{opacity:0;animation:none}
+  #pet.ask #petimg{background:var(--amber);opacity:.85;animation:jump .7s ease-out infinite}
+  #pet.ask #petbubble{opacity:1;animation:pulse .7s ease-in-out infinite} #pet.ask #petbubble::before{content:"!"}
+  @keyframes jump{0%,100%{transform:translateY(0)}40%{transform:translateY(-16px)}}
+  #pet.gone{opacity:0} /* out of sight past the right edge, nothing left to show */
+  #pet.error #petimg{background:var(--red);animation:wobble .5s ease-in-out infinite}
+  #pet.error #petbubble{opacity:1;color:var(--red)} #pet.error #petbubble::before{content:"?"}
+  @keyframes wobble{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg)}}
+
+  /* The meeting alert: takes the whole screen at 10, 5 and 2 minutes before a meeting and when it starts. */
+  #meet{z-index:90;background:var(--bg);transition-duration:.4s}
+  #meetframe{position:absolute;left:10px;top:10px;right:10px;bottom:10px;border:3px solid var(--amber);border-radius:10px;box-shadow:0 0 30px rgba(225,172,110,.45),inset 0 0 40px rgba(225,172,110,.14);animation:pulse 1.4s ease-in-out infinite}
+  #meetleft{position:absolute;left:90px;top:0;width:760px;height:462px;display:flex;flex-direction:column;justify-content:center}
+  #meetlabel{font-size:22px;letter-spacing:8px;color:var(--amber)}
+  #meetnum{font:700 240px/230px "DIN Alternate","DIN Condensed","Avenir Next Condensed","Helvetica Neue",Arial,sans-serif;color:var(--amber);text-shadow:0 0 36px rgba(225,172,110,.55);margin-top:10px;letter-spacing:4px;white-space:nowrap}
+  #meetright{position:absolute;left:900px;top:0;width:930px;height:462px;display:flex;flex-direction:column;justify-content:center;gap:16px}
+  #meettitle{font:700 64px/70px var(--font-head);color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  #meettime{font-size:28px;letter-spacing:6px;color:var(--faint)}
+  #meetfacts{font-size:26px;letter-spacing:3px;color:#9db4dc}
+  #meetfacts b{color:var(--amber)}
+  /* The dial view: the dial on the left, a column of information on the right. The dial's art is drawn for a screen
+     centred on it, so it is moved left by 340 pixels; the black margin it leaves on the right holds the column. */
+  #dialart{position:absolute;left:0;top:0;width:1920px;height:462px;transform:translateX(-340px)}
+  #dinfo{position:absolute;left:1290px;top:0;width:560px;height:462px;display:flex;flex-direction:column;justify-content:center;gap:9px}
+  .itile{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:7px 0 7px 18px;border-left:3px solid #27497f;min-height:62px;position:relative}
+  .itile.hot{border-left-color:var(--amber)}
+  .itile.go{border-left-color:var(--teal)}
+  .itile .il{font-size:12px;letter-spacing:4px;color:#7488ad;margin-bottom:3px}
+  .itile .iv{font:700 36px/36px "DIN Alternate","DIN Condensed","Helvetica Neue",Arial,sans-serif;color:#e8f1ff;white-space:nowrap}
+  .itile.hot .iv{color:var(--amber);text-shadow:0 0 14px rgba(225,172,110,.45)}
+  .itile .id{font-size:15px;color:#9db4dc;text-align:right;line-height:1.35;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .itile .id small{display:block;font-size:13px;color:#56627a;letter-spacing:2px}
+  .itile .ibar{position:absolute;left:18px;right:0;bottom:0;height:3px;background:var(--track)}
+  .itile .ibar b{display:block;height:100%;background:var(--blue)}
+  .itile svg{flex:none}
+  .iclock{display:flex;justify-content:space-between;align-items:baseline;padding-left:21px;color:#56627a;font-size:14px;letter-spacing:5px;margin-bottom:2px}
+  .iclock b{font:700 44px/44px "DIN Alternate","DIN Condensed","Helvetica Neue",Arial,sans-serif;color:#e8f1ff;letter-spacing:3px}
   #dial video{position:absolute;left:0;top:0;width:1920px;height:462px}
   #dial img{position:absolute;left:320px;top:0;width:1261px;height:480px}
   .dnum{position:absolute;left:0;width:1920px;text-align:center;font:700 78px/78px "DIN Alternate","DIN Condensed","Avenir Next Condensed","Helvetica Neue",Arial,sans-serif;letter-spacing:3px;
@@ -218,6 +329,10 @@
   <div id="deco"></div>
   <div id="map"></div>
   <div id="youring"></div>
+  <div id="pet" class="idle">
+    <div id="petbubble"></div>
+    <div id="petflip"><div id="petimg"></div></div>
+  </div>
   <div id="empty">Waiting for a Claude Code session. Type /lot in one.</div>
 
   <div class="panel" id="left">
@@ -252,11 +367,41 @@
   <div class="rv-foot" id="rvfoot"></div>
 </div>
 
+<div id="sprint" class="layer">
+  <svg id="spframe" width="1920" height="462" viewBox="0 0 1920 462"></svg>
+  <div id="spring"></div>
+  <div id="spstats"></div>
+  <div id="spnow"></div>
+  <div class="rv-foot" id="spfoot"></div>
+</div>
+
+<div id="meet" class="layer">
+  <div id="meetframe"></div>
+  <div id="meetleft"><div class="rv-label amber"><i></i><span id="meetlabel">MEETING IN</span></div><div id="meetnum">10:00</div></div>
+  <div id="meetright"><div id="meettitle"></div><div id="meettime"></div><div id="meetfacts"></div></div>
+</div>
+<div id="calendar" class="layer">
+  <svg id="caframe" width="1920" height="462" viewBox="0 0 1920 462"></svg>
+  <div class="rvp" id="ca-left">
+    <div class="rv-label" id="calabel"><i></i><span id="caname">NEXT MEETING</span></div>
+    <div class="rv-body"><div class="rv-numwrap"><div class="rv-num" id="canum">--</div><div class="rv-sub" id="casub"></div></div><div class="sp-facts" id="cafacts"></div></div>
+  </div>
+  <div class="rvp" id="ca-right">
+    <div class="rv-label"><i></i>TODAY</div>
+    <div class="ca-line" id="caline"></div>
+    <div class="rv-list" id="calist"></div>
+  </div>
+  <div class="rv-foot" id="cafoot"></div>
+</div>
+
 <div id="dial" class="layer">
-  <video id="dialvideo" src="/asset/dial.webm" muted loop playsinline autoplay></video>
-  <img id="dialmask" src="/asset/dial-mask.png" alt="">
-  <div class="dnum" id="dmem" style="top:131px"></div><div class="dpct" style="top:143px">%</div>
-  <div class="dnum" id="dcpu" style="top:273px"></div><div class="dpct" style="top:287px">%</div>
+  <div id="dialart">
+    <video id="dialvideo" src="/asset/dial.webm" muted loop playsinline autoplay></video>
+    <img id="dialmask" src="/asset/dial-mask.png" alt="">
+    <div class="dnum" id="dmem" style="top:131px"></div><div class="dpct" style="top:143px">%</div>
+    <div class="dnum" id="dcpu" style="top:273px"></div><div class="dpct" style="top:287px">%</div>
+  </div>
+  <div id="dinfo"></div>
 </div>
 
 <script type="module">
@@ -296,14 +441,22 @@ const sessions = new Map()
 // What each session's status line sends (statusline.sh): cost, context, limits, cache, pull request.
 const statuses = new Map()
 // Your usage limits belong to the account, not to a session, and a report may leave one of them out.
-// So each window keeps its last known value, whichever session sent it.
+// So each window keeps one value, whichever session sent it. Sessions report snapshots from different moments (one may have
+// last heard from the server minutes ago), so they disagree. Use of a window only ever goes up until it resets, so within the same
+// window the highest figure is the freshest; a report for a later window (a later reset time) replaces an earlier one.
 const lastLimit = { five: null, seven: null }
 window.setStatus = s => {
   statuses.set(s.session_id, { ...s, at: Date.now() })
-  for (const key of ['five', 'seven']) if (s.limits?.[key]) lastLimit[key] = { ...s.limits[key] }
+  for (const key of ['five', 'seven']) {
+    const n = s.limits?.[key]
+    if (!n || typeof n.pct !== 'number') continue
+    const cur = lastLimit[key]
+    if (!cur || n.resetsAt > cur.resetsAt || (n.resetsAt === cur.resetsAt && n.pct >= cur.pct)) lastLimit[key] = { ...n }
+  }
 }
 let focusId = ''
 let waitingNow = false // is any session waiting on you? The dial never covers a question.
+let locked = false // is the Mac's screen locked? Then the flip clock stays up, since nobody is at the desk.
 
 /** Blue while there is room, amber when it is filling, red when it is nearly full. */
 const level = pct => (pct >= 90 ? 'var(--red)' : pct >= 70 ? 'var(--amber)' : 'var(--blue)')
@@ -457,13 +610,20 @@ function render() {
   for (const [id, s] of sessions) if (now - s.at > GONE_MS) sessions.delete(id)
   const items = [...sessions.values()].map(s => ({ s, st: stateOf(s, now) }))
   document.body.classList.toggle('none', items.length === 0)
+  // The pet shows the busiest state across all sessions: a question, a failure, work, a finished answer, quiet, or asleep.
+  const kinds = new Set(items.map(x => x.st.kind))
+  const mood = ['ask', 'error', 'work', 'done', 'ready'].find(k => kinds.has(k)) ?? 'idle'
+  // Claude pauses a few seconds between tool calls. The pet keeps walking through a pause of up to 5 seconds, so he does not turn
+  // for home at every gap. A question or a failure still stops him at once.
+  if (mood === 'work') petWorkAt = now
+  petMood = mood !== 'work' && mood !== 'ask' && mood !== 'error' && now - petWorkAt < 5000 ? 'work' : mood
   if (items.length === 0) return
 
   // The one to look at. Sessions waiting for you (longest first) and sessions at work take turns,
   // so the alert stays up and the working one still shows its movement. With neither, the latest.
   const waiting = items.filter(x => x.st.kind === 'ask').sort((a, b) => a.st.turnSince - b.st.turnSince)
   waitingNow = waiting.length > 0
-  if (waitingNow && shown) showView(null) // a question that arrives while an extra view is up brings the board back
+  if (waitingNow && shown && !locked) showView(null) // a question that arrives while an extra view is up brings the board back
   const finished = items.filter(x => x.st.kind === 'done')
   const working = items.filter(x => x.st.kind === 'work').sort((a, b) => b.s.at - a.s.at)
   const latest = [...items].sort((a, b) => b.s.at - a.s.at)
@@ -612,36 +772,176 @@ const rain = (() => {
 const Q = new URLSearchParams(location.search)
 const VIEW_EVERY = Number(Q.get('viewEvery') ?? 60) * 1000
 const VIEW_FOR = Number(Q.get('viewFor') ?? 10) * 1000
-const VIEWS = (Q.get('views') ?? 'dial,flip,review').split(',').filter(Boolean)
+const VIEWS = (Q.get('views') ?? 'dial,flip,calendar,review,sprint').split(',').filter(Boolean)
+// What you have chosen to see, set from the Tabby Pro menu (the feed reads ~/.config/tabby-pro/show.json). Anything not listed is shown.
+//   { "views": { "flip": false }, "tiles": { "weather": false }, "pet": false, "meetingAlert": false }
+// Views: dial, flip, calendar, review, sprint. Tiles of the dial view: clock, weather, meeting, review, sprint, messages.
+// "only" keeps one view up all the time and stops the rotation: "board" (the work map), "flip", "dial", "calendar", "review" or "sprint".
+let show = { views: {}, tiles: {}, pet: true, meetingAlert: true, only: null }
+const viewOn = name => show.views[name] !== false
+const tileOn = name => show.tiles[name] !== false
+const viewList = () => VIEWS.filter(viewOn)
+window.setShow = s => {
+  show = { views: s?.views ?? {}, tiles: s?.tiles ?? {}, pet: s?.pet !== false, meetingAlert: s?.meetingAlert !== false, only: s?.only ?? null }
+  $('pet').style.display = show.pet ? '' : 'none'
+  paintInfo()
+  keepOnly()
+}
+// With "only" set, hold that view up. A waiting question still brings the board back, and the view returns once it is answered.
+function keepOnly() {
+  if (!show.only || waitingNow) return
+  const want = show.only === 'board' ? null : show.only
+  if (shown !== want && Date.now() >= alertUntil) showView(want)
+}
+setInterval(keepOnly, 1000)
 let sensors = null // CPU and memory, from display/lcd.cjs
 let pulls = null // pull request counts, from display/lcd.cjs
+let sprint = null // the current sprint from Notion, from display/lcd.cjs
+let calendar = null // today's work calendar, from display/lcd.cjs
 let dialOk = true // false when the dial artwork is missing
 let shown = null // the extra view that is up, or null for the board
 
 window.setSensors = s => { sensors = s; $('dcpu').textContent = s.cpu; $('dmem').textContent = s.mem }
 window.setPulls = p => { pulls = p; paintPulls() }
+window.setSprint = s => { sprint = s; paintSprint() }
+window.setCalendar = c => { calendar = c; paintCalendar() }
+// Slack and email counts and the weather, shown in the information column of the dial view. A missing one hides its tile.
+let counts = null
+let weather = null
+window.setCounts = c => { counts = c; paintInfo() }
+window.setWeather = w => { weather = w; paintInfo() }
 $('dialvideo').addEventListener('error', () => { dialOk = false })
 $('dialmask').addEventListener('error', () => { dialOk = false })
 $('dialvideo').play().catch(() => {})
 
-const READY = { dial: () => dialOk && sensors !== null, flip: () => true, review: () => pulls !== null }
-function showView(name) {
-  shown = name
-  for (const n of ['dial', 'flip', 'review']) $(n).classList.toggle('on', n === name)
+const READY = { dial: () => dialOk && sensors !== null, flip: () => true, // The review view sits out when no pull request waits on you, so a missing slot means nothing is waiting.
+review: () => pulls !== null && pulls.review > 0, sprint: () => sprint !== null && !sprint.none,
+  // A calendar file nobody has refreshed for twelve hours would show the wrong day, so the view sits out. It also sits out
+  // when nothing is left today (no meeting now or later): a calendar that never comes round means a clear day.
+  calendar: () => calendar !== null && Date.now() - (calendar.at ?? 0) < 12 * 3600000 && todaysEvents().some(e => e.e > Date.now()) }
+window.setLocked = on => {
+  if (on === locked) return
+  locked = on
+  showView(on ? 'flip' : null)
 }
+function showView(name) {
+  if (Date.now() < alertUntil) name = 'meet' // a meeting alert beats everything, a question and a locked screen included
+  else if (locked) name = 'flip'
+  shown = name
+  for (const n of ['dial', 'flip', 'review', 'sprint', 'calendar', 'meet']) $(n).classList.toggle('on', n === name)
+}
+
+// ---- the pet's walk ------------------------------------------------------------------------
+// While a session works, the pet walks the whole bottom rule from one end to the other and back. A question or a failure stops it
+// where it stands, to jump or wobble. In any other state it walks home to the bottom right corner and settles there.
+let petMood = 'idle'
+let petWorkAt = 0 // when a session last worked, for the 5 second grace
+let petX = 1930
+let petDir = -1
+let petMoving = false
+let petFrame = -1 // which of the five cat frames is showing
+let petClock = 0 // seconds spent running, which picks the frame
+for (let i = 0; i < 5; i++) new Image().src = `/runner/cat_${i}.png` // load them all at once, so a frame never appears late
+let petClass = ''
+let petLast = performance.now()
+const PET_HOME = 1930, PET_RIGHT = 1872, PET_LEFT = 0 // home is just past the right edge; he walks out of sight there and walks in from it
+function petStep(now) {
+  const dt = Math.min(0.1, (now - petLast) / 1000)
+  petLast = now
+  let moving = false
+  const cpu = Math.min(100, Math.max(0, Number(sensors?.cpu) || 0))
+  if (petMood === 'work') {
+    if (petX > PET_RIGHT) petDir = -1 // coming in from the right
+    else if (Math.abs(petDir) !== 1) petDir = 1
+    // Like RunCat: the busier the Mac, the faster he runs. 35 px a second when quiet, about 220 at full tilt.
+    petX += (35 + 1.85 * cpu) * petDir * dt
+    if (petX > PET_RIGHT && petDir === 1) { petX = PET_RIGHT; petDir = -1 } // he turns at the right edge, but walks in from outside it
+    if (petX <= PET_LEFT) { petX = PET_LEFT; petDir = 1 }
+    moving = true
+  } else if (petMood !== 'ask' && petMood !== 'error') {
+    const d = PET_HOME - petX
+    if (Math.abs(d) > 1) { petDir = Math.sign(d); petX += petDir * Math.min(Math.abs(d), 90 * dt); moving = true }
+  } else if (petX > PET_RIGHT) {
+    // A question or a failure while he is out of sight: he walks in first, then jumps.
+    petDir = -1
+    petX = Math.max(PET_RIGHT, petX - 90 * dt)
+    moving = true
+  }
+  const el = $('pet')
+  el.style.transform = `translateX(${petX.toFixed(1)}px)`
+  el.style.setProperty('--dir', petDir)
+  // The running frames take turns while he moves: a full cycle of five takes 0.9 s on a quiet Mac and 0.25 s at full CPU.
+  // Standing still he holds one frame: the crouched one asleep or at rest, the leap for a question, and so on.
+  let frame
+  if (moving) {
+    petClock += dt
+    const cycle = petMood === 'work' ? 0.9 - 0.0065 * cpu : 0.5
+    frame = Math.floor(petClock / (cycle / 5)) % 5
+  } else frame = { ask: 1, error: 3, done: 0 }[petMood] ?? 4
+  if (frame !== petFrame) { petFrame = frame; $('petimg').style.webkitMaskImage = `url(/runner/cat_${frame}.png)` }
+  const gone = !moving && petX >= PET_HOME - 1 && petMood !== 'ask' && petMood !== 'error'
+  const cls = petMood + (moving ? ' moving' : '') + (gone ? ' gone' : '')
+  if (cls !== petClass) { petClass = cls; el.className = cls }
+  requestAnimationFrame(petStep)
+}
+requestAnimationFrame(petStep)
+
+// ---- the meeting alert ---------------------------------------------------------------------
+// At 10, 5 and 2 minutes before a meeting, and when it starts, the screen turns to a big countdown for 25 seconds
+// (45 at the 10 minute mark, so there is time to read it). Each moment fires once per meeting.
+let alertUntil = 0
+let alertFor = null
+const fired = new Set()
+function meetTick() {
+  const now = Date.now()
+  if (show.meetingAlert && calendar && now - (calendar.at ?? 0) < 12 * 3600000 && now >= alertUntil) {
+    for (const e of todaysEvents()) {
+      const left = e.s - now
+      // Moments, smallest first: at the start (up to a minute after), then 2, 5 and 10 minutes before.
+      const moment = left <= 0 && left > -60000 ? 0 : left > 0 && left <= 120000 ? 2 : left > 0 && left <= 300000 ? 5 : left > 0 && left <= 600000 ? 10 : null
+      if (moment === null) continue
+      const key = `${e.s}-${e.title}-${moment}`
+      if (fired.has(key)) continue
+      // Bigger moments already passed (the feed started late, or the file arrived late) count as fired.
+      for (const m of [10, 5, 2, 0]) if (m >= moment) fired.add(`${e.s}-${e.title}-${m}`)
+      alertFor = e
+      alertUntil = now + (moment === 10 ? 45000 : 25000)
+      break
+    }
+  }
+  const active = now < alertUntil && alertFor
+  if (active) {
+    const left = alertFor.s - now
+    const secs = Math.max(0, Math.ceil(left / 1000))
+    $('meetlabel').textContent = left > 0 ? 'MEETING IN' : 'STARTING NOW'
+    $('meetnum').textContent = left > 0 ? `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}` : 'NOW'
+    $('meettitle').textContent = alertFor.title
+    $('meettime').textContent = `${clock(alertFor.s)} TO ${clock(alertFor.e)}`
+    $('meetfacts').innerHTML = [alertFor.people ? `<b>${alertFor.people}</b> PEOPLE` : '', alertFor.video ? 'VIDEO CALL' : ''].filter(Boolean).join(' &nbsp;·&nbsp; ')
+    if (shown !== 'meet') showView('meet')
+  } else if (shown === 'meet') showView(null)
+}
+setInterval(meetTick, 500)
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 let turn = 0
 ;(async () => {
   const only = Q.get('show')
   if (only) { await wait(1200); showView(only); return } // keep one view up, to look at it
-  if (!VIEW_EVERY || !VIEW_FOR || VIEWS.length === 0) return
+  if (!VIEW_EVERY || !VIEW_FOR) return
   for (;;) {
     await wait(Math.max(1000, VIEW_EVERY - VIEW_FOR))
     while (waitingNow) await wait(3000) // a waiting question always wins
     let name = null
-    for (let i = 0; i < VIEWS.length; i++) {
-      const candidate = VIEWS[(turn + i) % VIEWS.length]
-      if (READY[candidate]?.()) { name = candidate; turn += i + 1; break }
+    // A meeting about to start takes the slot, every minute until it begins.
+    if (show.only) continue // one view is held up on purpose: no rotation
+    const views = viewList()
+    if (views.length === 0) continue
+    if (viewOn('calendar') && VIEWS.includes('calendar') && READY.calendar() && meetingSoon()) name = 'calendar'
+    else {
+      for (let i = 0; i < views.length; i++) {
+        const candidate = views[(turn + i) % views.length]
+        if (READY[candidate]?.()) { name = candidate; turn += i + 1; break }
+      }
     }
     if (!name) continue
     showView(name)
@@ -695,28 +995,179 @@ setInterval(tickFlip, 100)
 tickFlip()
 
 // ---- the review queue ----------------------------------------------------------------------
-// The frame around the review view: the same rules, dots, corner marks and little dial as the board, with one bracket down the middle.
-function reviewFrame() {
+// The frame around the review and sprint views: the same rules, dots, corner marks and little dial as the board, with one
+// bracket down the middle. `p` is the prefix of the ids of its dial and clock.
+function hudFrame(svgId, p, centre = true) {
   const ring = 'stroke="var(--ring)" stroke-width="2"'
   const ticks = [90, 140, 190, 231, 272, 322, 372].map(y => `<line x1="948" y1="${y}" x2="960" y2="${y}" ${ring}/><line x1="960" y1="${y}" x2="972" y2="${y}" ${ring}/>`).join('')
   const corner = d => `<path d="${d}" fill="none" ${ring}/>`
-  $('rvframe').innerHTML = `
+  $(svgId).innerHTML = `
     <line x1="64" y1="16" x2="836" y2="16" ${ring}/><line x1="1084" y1="16" x2="1856" y2="16" ${ring}/>
     <line x1="64" y1="446" x2="1856" y2="446" ${ring}/>
     <circle cx="64" cy="16" r="4" fill="var(--blue)"/><circle cx="1856" cy="16" r="4" fill="var(--blue)"/>
     ${corner('M24 46 V24 H46')}${corner('M1896 46 V24 H1874')}${corner('M24 416 V438 H46')}${corner('M1896 416 V438 H1874')}
-    <line x1="960" y1="44" x2="960" y2="418" ${ring}/>${ticks}
-    <circle cx="960" cy="44" r="4" fill="var(--blue)"/><circle cx="960" cy="418" r="4" fill="var(--blue)"/>
-    <circle cx="1822" cy="52" r="22" fill="none" ${ring} stroke-dasharray="3 5"/><path id="rvminute" d="" fill="none" stroke="var(--blue)" stroke-width="3"/><circle cx="1822" cy="52" r="3.5" fill="var(--blue)"/>
-    <text id="rvclock" x="960" y="22" font-size="14" letter-spacing="3" fill="var(--faint)" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace"></text>`
+    ${centre ? `<line x1="960" y1="44" x2="960" y2="418" ${ring}/>${ticks}
+    <circle cx="960" cy="44" r="4" fill="var(--blue)"/><circle cx="960" cy="418" r="4" fill="var(--blue)"/>` : ""}
+    <circle cx="1822" cy="52" r="22" fill="none" ${ring} stroke-dasharray="3 5"/><path id="${p}minute" d="" fill="none" stroke="var(--blue)" stroke-width="3"/><circle cx="1822" cy="52" r="3.5" fill="var(--blue)"/>
+    <text id="${p}clock" x="960" y="22" font-size="14" letter-spacing="3" fill="var(--faint)" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace"></text>`
 }
-reviewFrame()
+hudFrame('rvframe', 'rv')
+hudFrame('spframe', 'sp', false)
+hudFrame('caframe', 'ca')
 function tickReviewClock(now) {
-  if (!$('rvminute')) return // the frame is drawn a moment after the first tick
   const d = new Date(now)
-  $('rvminute').setAttribute('d', arc(1822, 52, 22, -90, -90 + (d.getMinutes() + d.getSeconds() / 60) / 60 * 359.5))
-  $('rvclock').textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} / ${d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}`
+  for (const p of ['rv', 'sp', 'ca']) {
+    if (!$(`${p}minute`)) continue // the frame is drawn a moment after the first tick
+    $(`${p}minute`).setAttribute('d', arc(1822, 52, 22, -90, -90 + (d.getMinutes() + d.getSeconds() / 60) / 60 * 359.5))
+    $(`${p}clock`).textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} / ${d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' }).toUpperCase()}`
+  }
 }
+
+// ---- the calendar view ---------------------------------------------------------------------
+// Today's events from the work calendar, read from ~/.cache/tabby-pro/calendar.json by display/lcd.cjs:
+//   { "at": 1700000000000, "events": [ { "title": "Daily Huddle", "start": "2026-11-26T10:00:00Z", "end": "...", "allDay": false, "people": 8, "video": true } ] }
+const clock = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+function todaysEvents() {
+  const day0 = new Date()
+  day0.setHours(0, 0, 0, 0)
+  const day1 = day0.getTime() + 86400000
+  return (calendar?.events ?? [])
+    .map(e => ({ ...e, s: Date.parse(e.start), e: Date.parse(e.end) }))
+    .filter(e => !e.allDay && Number.isFinite(e.s) && e.s < day1 && e.e > day0.getTime())
+    .sort((a, b) => a.s - b.s)
+}
+/** True in the ten minutes before a meeting starts, so the calendar can take a slot of its own. */
+function meetingSoon() {
+  const now = Date.now()
+  const next = todaysEvents().find(e => e.s > now)
+  return !!next && next.s - now <= 10 * 60000
+}
+function paintCalendar() {
+  if (!calendar) return
+  const now = Date.now()
+  const events = todaysEvents()
+  const cur = events.find(e => e.s <= now && now < e.e)
+  const next = events.find(e => e.s > now)
+  const mins = ms => Math.max(0, Math.ceil(ms / 60000))
+  let big = '0'
+  let sub = 'meetings left today'
+  let tone = 'green'
+  let label = 'NOTHING MORE TODAY'
+  if (cur) { big = mins(cur.e - now); sub = 'min left in this meeting'; tone = 'amber'; label = 'IN A MEETING' }
+  else if (next) {
+    const m = mins(next.s - now)
+    if (m >= 120) { big = Math.round(m / 60); sub = 'hours to go' } else { big = m; sub = 'min to go' }
+    tone = m <= 10 ? 'amber' : 'blue'
+    label = 'NEXT MEETING'
+  }
+  $('caname').textContent = label
+  $('calabel').className = `rv-label ${tone === 'blue' ? '' : tone}`
+  $('canum').textContent = big
+  $('canum').className = `rv-num ${tone === 'blue' ? '' : tone}`
+  $('casub').textContent = sub
+  const focus = cur ?? next
+  const after = cur ? next : events.find(e => e.s > (next?.s ?? 0))
+  $('cafacts').innerHTML = focus
+    ? `<div class="ca-title">${esc(focus.title)}</div>` +
+      `<div class="sp-dates">${clock(focus.s)} TO ${clock(focus.e)}</div>` +
+      (focus.people ? `<div class="sp-row"><span>PEOPLE</span><span><b>${focus.people}</b></span></div>` : '') +
+      (focus.video ? `<div class="sp-row"><span>JOIN</span><span><b>VIDEO CALL</b></span></div>` : '') +
+      (after ? `<div class="sp-row"><span>THEN</span><span><b>${clock(after.s)}</b> ${esc(after.title.slice(0, 22))}</span></div>` : '')
+    : `<div class="ca-title">Nothing left on today's calendar</div>`
+
+  // The day as a strip, with a marker for now.
+  const first = events.length ? Math.min(new Date(events[0].s).getHours(), 8) : 8
+  const last = events.length ? Math.max(new Date(events[events.length - 1].e).getHours() + 1, 18) : 18
+  const t0 = new Date(); t0.setHours(first, 0, 0, 0)
+  const span0 = (last - first) * 3600000
+  const pos = ms => Math.min(100, Math.max(0, ((ms - t0.getTime()) / span0) * 100))
+  let line = '<div class="bar"></div>'
+  for (const e of events) line += `<div class="blk ${now >= e.e ? 'past' : e === cur ? 'cur' : ''}" style="left:${pos(e.s).toFixed(2)}%;width:${Math.max(0.8, pos(e.e) - pos(e.s)).toFixed(2)}%"></div>`
+  for (let h = first; h <= last; h += 2) line += `<div class="hr" style="left:${pos(t0.getTime() + (h - first) * 3600000).toFixed(2)}%">${String(h).padStart(2, '0')}</div>`
+  if (now >= t0.getTime() && now <= t0.getTime() + span0) line += `<div class="now" style="left:${pos(now).toFixed(2)}%"></div>`
+  $('caline').innerHTML = line
+  $('calist').innerHTML = events.length === 0 ? '<div class="rnone">NO MEETINGS TODAY</div>' : events.slice(0, 6).map(e => {
+    const state = now >= e.e ? 'past' : e === cur ? 'cur' : ''
+    const dur = Math.round((e.e - e.s) / 60000)
+    return `<div class="crow ${state}"><span class="t">${clock(e.s)} - ${clock(e.e)}</span><span class="n">${esc(e.title)}</span><span class="d">${dur} min</span></div>`
+  }).join('') + (events.length > 6 ? `<div class="rmore">+ ${events.length - 6} MORE</div>` : '')
+  const age = Math.max(0, Math.round((now - (calendar.at ?? now)) / 60000))
+  $('cafoot').textContent = age < 2 ? 'UPDATED JUST NOW' : age < 120 ? `UPDATED ${age} MIN AGO` : `UPDATED ${Math.round(age / 60)} HOURS AGO`
+}
+setInterval(paintCalendar, 1000)
+
+// ---- the sprint view -----------------------------------------------------------------------
+// Days left, how far through the sprint you are, and the tasks of the current sprint counted per status.
+const STATUS_COLOUR = { 'Not Started': '#56627a', "Today's Top 3 Priority": '#e1ac6e', 'In Progress': '#6aa8ff', 'In Review': '#a08bff', Done: '#6fdc8c' }
+function paintSprint() {
+  if (!sprint || sprint.none) return
+  const s = sprint.sprint
+  const now = Date.now()
+  const end = s.end ? new Date(`${s.end}T12:00:00`) : null
+  const daysLeft = end ? Math.max(0, Math.ceil((end - now) / 86400000)) : null
+  const mine = sprint.mine
+  if (!mine) {
+    // Without your Notion user id the feed cannot tell which tasks are yours.
+    $('spring').innerHTML = ''
+    $('spstats').innerHTML = ''
+    $('spnow').innerHTML = '<div class="spnone" style="color:#7488ad">Set notion.userId in config.local.json</div>'
+    return
+  }
+  const tasks = mine.tasks ?? []
+  const of = status => tasks.filter(t => t.status === status)
+  const doNow = [...of('In Progress'), ...of("Today's Top 3 Priority")]
+  const review = of('In Review')
+  const next = of('Not Started')
+  const done = of('Done')
+  const open = tasks.length - done.length
+  const today = new Date().toISOString().slice(0, 10)
+
+  // The sprint runs from Monday 12:00 to the next Monday 12:00.
+  const start = s.start ? new Date(`${s.start}T12:00:00`) : null
+  const elapsed = start && end ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 0
+  // A task is "added" if it joined after the sprint started. The feed sends a created time; a hand-written file may set added itself.
+  const isAdded = t => t.added ?? (t.created && start ? new Date(t.created) > start : false)
+  const rank = { Urgent: 0, High: 1, Medium: 2, Low: 3 }
+  const byPriority = (a, b) => (rank[a.priority] ?? 4) - (rank[b.priority] ?? 4) || (a.due ?? '9').localeCompare(b.due ?? '9')
+  const order = [...done, ...review.slice().sort(byPriority), ...doNow.slice().sort(byPriority), ...next.slice().sort(byPriority)]
+  const addedCount = tasks.filter(isAdded).length
+  const colourOf = t => t.status === 'Done' ? '#6fdc8c' : ({ Urgent: '#e8654f', High: '#e1ac6e', Medium: '#6aa8ff' }[t.priority] ?? '#33436a')
+
+  // Left: the task dial. Every task is one segment, in the order done, review, now, next, coloured by priority.
+  // A cyan cap marks a task added since the sprint started; a white dot marks one that is overdue. The centre is the days left.
+  const cx = 330, cy = 231, r0 = 122, r1 = 190, n = Math.max(order.length, 1), step = (2 * Math.PI) / n, gap = 0.05
+  const P = (r, a) => `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`
+  const segs = order.map((t, i) => {
+    const a = -Math.PI / 2 + i * step + gap / 2, b = a + step - gap, m = (a + b) / 2
+    const late = t.status !== 'Done' && t.due && t.due < today
+    return `<polygon points="${P(r0, a)} ${P(r1, a)} ${P(r1, b)} ${P(r0, b)}" fill="${colourOf(t)}" opacity="${t.status === 'Not Started' ? 0.7 : 0.95}"/>` +
+      (isAdded(t) ? `<polygon points="${P(r1 + 5, a)} ${P(r1 + 11, a)} ${P(r1 + 11, b)} ${P(r1 + 5, b)}" fill="#4de3ff"/>` : '') +
+      (late ? `<circle cx="${(cx + (r1 + 24) * Math.cos(m)).toFixed(1)}" cy="${(cy + (r1 + 24) * Math.sin(m)).toFixed(1)}" r="4.5" fill="#f2f6ff"/>` : '')
+  }).join('')
+  $('spring').innerHTML = `<svg width="660" height="462" viewBox="0 0 660 462">${segs}` +
+    `<text x="${cx}" y="${cy + 22}" text-anchor="middle" font-weight="700" font-size="74" fill="#f2f6ff" style="font-family:'Space Grotesk','DIN Alternate','Helvetica Neue',Arial,sans-serif">${daysLeft ?? '--'}</text>` +
+    `<text x="${cx}" y="${cy + 54}" text-anchor="middle" font-size="13" letter-spacing="5" fill="#7488ad">${daysLeft === 1 ? 'DAY' : 'DAYS'} LEFT</text></svg>`
+
+  // Right: pace. The sprint's time as a bar, and below it one bar of all the tasks with the closed ones in green. The dashed line
+  // is where the green would end if work were spread evenly over the sprint, so ahead or behind shows at a glance.
+  const pct = tasks.length ? Math.round((done.length / tasks.length) * 100) : 0
+  // Behind or ahead of pace, in tasks: how many should be closed by now (the dashed line) against how many are.
+  const gapToPace = Math.round(elapsed * tasks.length) - done.length
+  const pace = gapToPace > 0 ? `<span class="pace behind">${gapToPace} BEHIND</span>` : gapToPace < 0 ? `<span class="pace ahead">${-gapToPace} AHEAD</span>` : '<span class="pace even">ON PACE</span>'
+  $('spstats').innerHTML =
+    `<div class="pl"><span class="lab">SPRINT TIME</span><b>${Math.round(elapsed * 100)}%</b></div>` +
+    `<div class="ptime"><i style="width:${(elapsed * 100).toFixed(1)}%"></i></div>` +
+    `<div class="pl" style="margin-top:46px"><span class="lab">TASKS CLOSED</span><b style="color:#6fdc8c">${pct}%</b><span class="lab sub">${done.length} OF ${tasks.length}</span>${pace}</div>` +
+    `<div class="pwork">${order.map(t => `<i class="${t.status === 'Done' ? 'd' : ''}${isAdded(t) ? ' a' : ''}"></i>`).join('')}<u style="left:calc(${(elapsed * 100).toFixed(1)}% - 1px)"></u></div>` +
+    `<div class="padd"><b>${addedCount > 0 ? '+' : ''}${addedCount}</b><span class="lab">ADDED SINCE MON 12:00</span></div>`
+  $('spnow').innerHTML = ''
+  const mins = Math.max(0, Math.round((now - (sprint.at ?? now)) / 60000))
+  // Two hours without a refresh turns the line amber and says how old the numbers are.
+  const stale = mins >= 120
+  $('spfoot').classList.toggle('stale', stale)
+  $('spfoot').textContent = mins < 2 ? 'UPDATED JUST NOW' : mins < 120 ? `UPDATED ${mins} MIN AGO` : `${Math.round(mins / 60)} H OLD, NOT REFRESHED`
+}
+setInterval(paintSprint, 30000) // so the age keeps counting between refreshes
 
 /** One pull request list counted per repository: a solid bar for ready ones and a dashed one for drafts. */
 function repoRows(list) {
@@ -742,6 +1193,78 @@ function paintPulls() {
   const mins = Math.max(0, Math.round((Date.now() - pulls.at) / 60000))
   $('rvfoot').textContent = mins < 1 ? 'UPDATED JUST NOW' : `UPDATED ${mins} MIN AGO`
 }
+
+// ---- the information column of the dial view -----------------------------------------------
+// Time, weather, the next meeting, reviews waiting, the sprint and the Slack and email counts. A tile whose data is missing is left out.
+const WEATHER = code => {
+  if (code === 0) return ['CLEAR', 'sun']
+  if (code <= 2) return ['PART CLOUD', 'part']
+  if (code === 3) return ['CLOUDY', 'cloud']
+  if (code === 45 || code === 48) return ['FOG', 'cloud']
+  if (code >= 51 && code <= 67) return ['RAIN', 'rain']
+  if (code >= 71 && code <= 77) return ['SNOW', 'snow']
+  if (code >= 80 && code <= 82) return ['SHOWERS', 'rain']
+  if (code >= 85 && code <= 86) return ['SNOW', 'snow']
+  if (code >= 95) return ['STORM', 'rain']
+  return ['WEATHER', 'cloud']
+}
+const weatherIcon = kind => {
+  const cloud = '<path d="M14 34h22a8 8 0 0 0 .6-16 11 11 0 0 0-21-2.5A9 9 0 0 0 14 34z" fill="none" stroke="#9db4dc" stroke-width="2.5" stroke-linejoin="round"/>'
+  const sun = '<circle cx="24" cy="24" r="8" fill="none" stroke="#e1ac6e" stroke-width="2.5"/><g stroke="#e1ac6e" stroke-width="2.5" stroke-linecap="round"><path d="M24 7v5M24 36v5M7 24h5M36 24h5M12 12l3.5 3.5M32.5 32.5L36 36M36 12l-3.5 3.5M15.5 32.5L12 36"/></g>'
+  const body = { sun, part: '<g transform="translate(-6 -8) scale(.7)">' + sun + '</g><g transform="translate(6 4)">' + cloud + '</g>', cloud,
+    rain: cloud + '<path d="M17 38l-2 5M25 38l-2 5M33 38l-2 5" stroke="#6aa8ff" stroke-width="2.5" stroke-linecap="round"/>',
+    snow: cloud + '<path d="M17 40h.1M25 42h.1M33 40h.1" stroke="#e8f1ff" stroke-width="4" stroke-linecap="round"/>' }[kind] ?? cloud
+  return `<svg width="48" height="48" viewBox="0 0 48 48">${body}</svg>`
+}
+function paintInfo() {
+  const el = $('dinfo')
+  if (!el) return
+  const now = Date.now()
+  const tile = (label, value, detail, tone, extra = '') =>
+    `<div class="itile ${tone ?? ''}"><div><div class="il">${label}</div><div class="iv">${value}</div></div><div class="id">${detail}</div>${extra}</div>`
+  const d = new Date(now)
+  let html = !tileOn("clock") ? "" : `<div class="iclock"><span>${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()}</span><b>${clock(now)}</b></div>`
+
+  if (tileOn("weather") && weather && Date.now() - weather.at < 3 * 3600000) {
+    const [name, kind] = WEATHER(weather.code)
+    html += `<div class="itile"><div style="display:flex;align-items:center;gap:14px">${weatherIcon(kind)}<div><div class="il">${esc(weather.name ?? 'WEATHER')}</div><div class="iv">${Math.round(weather.temp)}°</div></div></div>` +
+      `<div class="id">${name}<small>H ${Math.round(weather.high)}° · L ${Math.round(weather.low)}° · RAIN ${Math.round(weather.rain)}%</small></div></div>`
+  }
+
+  if (tileOn("meeting") && calendar && Date.now() - (calendar.at ?? 0) < 12 * 3600000) {
+    const events = todaysEvents()
+    const cur = events.find(e => e.s <= now && now < e.e)
+    const next = events.find(e => e.s > now)
+    const mins = ms => Math.max(0, Math.ceil(ms / 60000))
+    if (cur) html += tile('IN A MEETING', `${mins(cur.e - now)} MIN`, `${esc(cur.title.slice(0, 26))}<small>UNTIL ${clock(cur.e)}</small>`, 'hot')
+    else if (next) {
+      const m = mins(next.s - now)
+      html += tile('NEXT MEETING', m >= 120 ? `${Math.round(m / 60)} H` : `${m} MIN`, `${esc(next.title.slice(0, 26))}<small>AT ${clock(next.s)}${next.people ? ` · ${next.people} PEOPLE` : ''}</small>`, m <= 10 ? 'hot' : '')
+    } else html += tile('MEETINGS', 'NONE LEFT', 'nothing more today', 'go')
+  }
+
+  if (tileOn("review") && pulls) {
+    html += tile('TO REVIEW', pulls.review, `${pulls.open} of yours open<small>${pulls.drafts} ${pulls.drafts === 1 ? 'DRAFT' : 'DRAFTS'}</small>`, pulls.review > 0 ? 'hot' : 'go')
+  }
+
+  if (tileOn("sprint") && sprint && !sprint.none) {
+    const s = sprint.sprint
+    const end = s.end ? new Date(`${s.end}T23:59:59`) : null
+    const left = end ? Math.max(0, Math.ceil((end - now) / 86400000)) : null
+    const own = sprint.mine ?? { done: sprint.done, n: sprint.total } // your own tasks when the feed knows which are yours
+    const pct = own.n ? Math.round((own.done / own.n) * 100) : 0
+    html += tile('SPRINT', left === null ? '--' : `${left} ${left === 1 ? 'DAY' : 'DAYS'}`, `${own.done} of ${own.n} done<small>${esc(s.name)}${sprint.mine ? " · MINE" : ""}</small>`, '', `<div class="ibar"><b style="width:${pct}%"></b></div>`)
+  }
+
+  const hasS = typeof counts?.slack === 'number'
+  const hasM = typeof counts?.mail === 'number'
+  if (tileOn("messages") && (hasS || hasM)) {
+    const hot = (counts.slack ?? 0) + (counts.mail ?? 0) > 0
+    html += tile('MESSAGES', `${hasS ? counts.slack : '-'} · ${hasM ? counts.mail : '-'}`, 'SLACK · EMAIL<small>UNREAD</small>', hot ? 'hot' : 'go')
+  }
+  el.innerHTML = html
+}
+setInterval(paintInfo, 2000)
 
 const stream = new EventSource('/stream')
 stream.onmessage = m => {
