@@ -45,6 +45,7 @@ const DESIGNS = ['hud', 'lanes', 'board', 'orbs', 'cluster', 'matrix'];
 const DESIGN = process.env.DESIGN || 'hud';
 const DESIGN_TOUR = Number(process.env.DESIGN_TOUR || 0); // seconds per design: cycle through all of them, to compare
 const statusCache = new Map(); // the latest status line data per session, so a design can be given it straight after it loads
+const lastPost = new Map(); // when each session last posted its status line (an open session keeps posting; a closed one stops)
 // One function per outside source (GitHub, Notion, calendar, weather, counters). "Refresh now" and a page reload call them all.
 const refreshers = [];
 async function refreshAll() {
@@ -637,6 +638,12 @@ function pickStatus(json) {
 /** Receives what statusline.sh posts (this Mac only) and hands it to the page. */
 function startStatusReceiver(page) {
   const server = http.createServer((req, res) => {
+    // GET /sessions: which sessions have posted status lately, and how many seconds ago (to see what is really open).
+    if (req.method === 'GET' && req.url === '/sessions') {
+      const rows = [...lastPost].map(([id, at]) => ({ id, ageSec: Math.round((Date.now() - at) / 1000) }));
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(rows));
+      return;
+    }
     // POST /refresh: pull GitHub, Notion, calendar, weather and counters now ("Refresh now" in the menu, `tabby-pro refresh`).
     if (req.method === 'POST' && req.url === '/refresh') {
       refreshAll().then(() => res.writeHead(204).end(), () => res.writeHead(500).end());
@@ -654,6 +661,10 @@ function startStatusReceiver(page) {
           const id = JSON.parse(ended).session_id;
           if (id) {
             statusCache.delete(id);
+            lastPost.delete(id);
+            // The work map server keeps every session in memory and sends them all to a page that loads, so it must forget this one too.
+            // It tells open pages itself; a session that is still working comes back with its next event.
+            await fetch(`${WORK_MAP_URL}/close?session=${encodeURIComponent(id)}`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});
             await page.evaluate((x) => window.endSession?.(x), id).catch(() => {});
           }
           res.writeHead(204).end();
@@ -675,7 +686,10 @@ function startStatusReceiver(page) {
     req.on('end', async () => {
       try {
         const picked = pickStatus(JSON.parse(body));
-        if (picked.session_id) statusCache.set(picked.session_id, picked);
+        if (picked.session_id) {
+          statusCache.set(picked.session_id, picked);
+          lastPost.set(picked.session_id, Date.now());
+        }
         if (process.env.DEBUG_LIMITS && picked.limits) {
           log('limits', String(picked.session_id).slice(0, 8), '5h', picked.limits.five?.pct, picked.limits.five?.resetsAt, '7d', picked.limits.seven?.pct, picked.limits.seven?.resetsAt);
         }
