@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tabby Pro command line.
-#   tabby-pro refresh   pull GitHub, Notion (or sprint.json), calendar, weather and counters now
+#   tabby-pro refresh   pull GitHub, Notion (or sprint.json), calendar and weather now
 #   tabby-pro status    say whether the feed is running
 # Put this file on your PATH (for example: ln -s "$PWD/tabby-pro" /usr/local/bin/tabby-pro) to run it from anywhere.
 

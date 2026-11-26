@@ -205,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ("views", "review", "Review queue"), ("views", "sprint", "Sprint"),
     ("heading", "", "Tiles beside the dial"),
     ("tiles", "clock", "Clock"), ("tiles", "weather", "Weather"), ("tiles", "meeting", "Next meeting"),
-    ("tiles", "review", "Pull requests to review"), ("tiles", "sprint", "Sprint"), ("tiles", "messages", "Slack and email"),
+    ("tiles", "review", "Pull requests to review"), ("tiles", "sprint", "Sprint"),
     ("heading", "", "Other"),
     ("top", "pet", "The running cat"), ("top", "meetingAlert", "Meeting alert"),
     ("top", "names", "Session titles and file names"),
@@ -325,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc func toggle() { isRunning() ? stop() : start(); refresh() }
 
-  /// Ask the feed to pull GitHub, Notion, the calendar, the weather and the counters right now (the same as `tabby-pro refresh`).
+  /// Ask the feed to pull GitHub, Notion, the calendar and the weather right now (the same as `tabby-pro refresh`).
   @objc func refreshData() {
     guard let url = URL(string: "http://127.0.0.1:47323/refresh") else { return }
     var request = URLRequest(url: url, timeoutInterval: 60)

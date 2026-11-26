@@ -792,7 +792,7 @@ const VIEW_FOR = Number(Q.get('viewFor') ?? 10) * 1000
 const VIEWS = (Q.get('views') ?? 'dial,flip,calendar,review,sprint').split(',').filter(Boolean)
 // What you have chosen to see, set from the Tabby Pro menu (the feed reads ~/.config/tabby-pro/show.json). Anything not listed is shown.
 //   { "views": { "flip": false }, "tiles": { "weather": false }, "pet": false, "meetingAlert": false }
-// Views: dial, flip, calendar, review, sprint. Tiles of the dial view: clock, weather, meeting, review, sprint, messages.
+// Views: dial, flip, calendar, review, sprint. Tiles of the dial view: clock, weather, meeting, review, sprint.
 // "only" keeps one view up all the time and stops the rotation: "board" (the work map), "flip", "dial", "calendar", "review" or "sprint".
 let show = { views: {}, tiles: {}, pet: true, meetingAlert: true, only: null }
 const viewOn = name => show.views[name] !== false
@@ -823,10 +823,8 @@ window.setSensors = s => { sensors = s; $('dcpu').textContent = s.cpu; $('dmem')
 window.setPulls = p => { pulls = p; paintPulls() }
 window.setSprint = s => { sprint = s; paintSprint() }
 window.setCalendar = c => { calendar = c; paintCalendar() }
-// Slack and email counts and the weather, shown in the information column of the dial view. A missing one hides its tile.
-let counts = null
+// The weather, shown in the information column of the dial view. Missing data hides its tile.
 let weather = null
-window.setCounts = c => { counts = c; paintInfo() }
 window.setWeather = w => { weather = w; paintInfo() }
 $('dialvideo').addEventListener('error', () => { dialOk = false })
 $('dialmask').addEventListener('error', () => { dialOk = false })
@@ -1213,7 +1211,7 @@ function paintPulls() {
 }
 
 // ---- the information column of the dial view -----------------------------------------------
-// Time, weather, the next meeting, reviews waiting, the sprint and the Slack and email counts. A tile whose data is missing is left out.
+// Time, weather, the next meeting, reviews waiting, and the sprint. A tile whose data is missing is left out.
 const WEATHER = code => {
   if (code === 0) return ['CLEAR', 'sun']
   if (code <= 2) return ['PART CLOUD', 'part']
@@ -1274,12 +1272,6 @@ function paintInfo() {
     html += tile('SPRINT', left === null ? '--' : `${left} ${left === 1 ? 'DAY' : 'DAYS'}`, `${own.done} of ${own.n} done<small>${esc(s.name)}${sprint.mine ? " · MINE" : ""}</small>`, '', `<div class="ibar"><b style="width:${pct}%"></b></div>`)
   }
 
-  const hasS = typeof counts?.slack === 'number'
-  const hasM = typeof counts?.mail === 'number'
-  if (tileOn("messages") && (hasS || hasM)) {
-    const hot = (counts.slack ?? 0) + (counts.mail ?? 0) > 0
-    html += tile('MESSAGES', `${hasS ? counts.slack : '-'} · ${hasM ? counts.mail : '-'}`, 'SLACK · EMAIL<small>UNREAD</small>', hot ? 'hot' : 'go')
-  }
   el.innerHTML = html
 }
 setInterval(paintInfo, 2000)

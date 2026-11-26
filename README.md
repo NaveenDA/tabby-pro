@@ -98,7 +98,7 @@ The dial's artwork is a theme shared by someone else, so it is not in this repo.
 
 Without them there is no dial, and nothing else changes. The numbers are drawn by the page, in the same place as the theme draws its own.
 
-**Slack and email counters.** The dial shows two small counters in its top corners when there is a count. The feed reads them from `~/.cache/tabby-pro/counts.json`, for example `{ "slack": 3, "mail": 12 }`, every 30 seconds. Anything can write that file. A key that is missing hides its corner. The amber colour means above zero.
+**Weather.** `config.local.json` takes `"weather": { "lat": 51.5, "lon": -0.12, "name": "London", "auto": true }`. With `auto` the feed finds the city from this Mac's network address on every pull (every 20 minutes), so the tile follows you, and the configured place is the fallback. Weather.app has no API, so this stands in for it. The readings come from Open-Meteo.
 
 ## How it works
 

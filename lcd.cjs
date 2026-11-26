@@ -46,7 +46,7 @@ const DESIGN = process.env.DESIGN || 'hud';
 const DESIGN_TOUR = Number(process.env.DESIGN_TOUR || 0); // seconds per design: cycle through all of them, to compare
 const statusCache = new Map(); // the latest status line data per session, so a design can be given it straight after it loads
 const lastPost = new Map(); // when each session last posted its status line (an open session keeps posting; a closed one stops)
-// One function per outside source (GitHub, Notion, calendar, weather, counters). "Refresh now" and a page reload call them all.
+// One function per outside source (GitHub, Notion, calendar, weather). "Refresh now" and a page reload call them all.
 const refreshers = [];
 async function refreshAll() {
   await Promise.allSettled(refreshers.map((fn) => fn()));
@@ -81,8 +81,6 @@ const NOTION = {
   userId: config.notion?.userId ?? '', // your Notion user id, to count the tasks assigned to you (optional)
   every: Number(process.env.NOTION_EVERY ?? config.notion?.every ?? 10) * 60000,
 };
-// Slack and email counts for the corners of the dial. Anything can write this file: { "slack": 3, "mail": 12 }.
-const COUNTS_FILE = process.env.COUNTS_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'counts.json');
 // Today's work calendar. Anything can write this file; the screen only reads it. See the README for its shape.
 // On a screen other people can see, set "calendar": { "showTitles": false } in config.local.json to show "Meeting" instead of the title.
 const CALENDAR_FILE = process.env.CALENDAR_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'calendar.json');
@@ -257,7 +255,7 @@ async function readPulls() {
   return { open: mine.total, drafts: mine.drafts, review: review.total, openRepos: mine.repos, reviewRepos: review.repos, at: Date.now() };
 }
 
-/** Ask GitHub every three minutes, and hand the page the counts. Without a prOwner the review view is simply not shown. */
+/** Ask GitHub every PULLS_EVERY (10 minutes by default), and hand the page the counts. Without a prOwner the review view is simply not shown. */
 function startPulls(page) {
   if (!PR_OWNER) return null;
   const push = async () => {
@@ -424,32 +422,34 @@ function startSprint(page) {
   return setInterval(push, NOTION.every);
 }
 
-/** Hand the page the Slack and email counts from COUNTS_FILE every 30 seconds. No file means no counters. */
-function startCounts(page) {
-  const push = async () => {
-    try {
-      await page.evaluate((c) => window.setCounts?.(c), JSON.parse(await fs.readFile(COUNTS_FILE, 'utf8')));
-    } catch {
-      // No file yet, or not valid JSON: the corners stay empty.
-    }
-  };
-  push();
-  refreshers.push(push);
-  return setInterval(push, 30000);
-}
-
 /**
  * Fetch the weather for config.weather { lat, lon, name } from Open-Meteo (free, no key) every 20 minutes and hand it to the page.
  * Only the coordinates leave this machine. Without config.weather there is no weather tile.
  */
 function startWeather(page) {
-  const place = config.weather;
-  if (!place || typeof place.lat !== 'number' || typeof place.lon !== 'number') return null;
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
-    '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1';
+  const fixed = config.weather;
+  const hasFixed = fixed && typeof fixed.lat === 'number' && typeof fixed.lon === 'number';
+  if (!hasFixed && config.weather?.auto !== true) return null;
+  // config.weather.auto: find this Mac's city from its network address on every pull, so the tile follows you. The configured
+  // lat/lon is the fallback when the lookup fails. Weather.app has no API, so this is the closest to "where I am now".
+  const where = async () => {
+    if (fixed?.auto === true) {
+      try {
+        const found = await (await fetch('https://ipwho.is/?fields=success,city,latitude,longitude', { signal: AbortSignal.timeout(8000) })).json();
+        if (found.success && typeof found.latitude === 'number') return { lat: found.latitude, lon: found.longitude, name: found.city };
+      } catch {
+        // Fall through to the configured place.
+      }
+    }
+    return hasFixed ? fixed : null;
+  };
   const push = async () => {
     try {
+      const place = await where();
+      if (!place) return;
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
+        '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1';
       const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
       const data = await response.json();
       const weather = {
@@ -644,7 +644,7 @@ function startStatusReceiver(page) {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(rows));
       return;
     }
-    // POST /refresh: pull GitHub, Notion, calendar, weather and counters now ("Refresh now" in the menu, `tabby-pro refresh`).
+    // POST /refresh: pull GitHub, Notion, calendar and weather now ("Refresh now" in the menu, `tabby-pro refresh`).
     if (req.method === 'POST' && req.url === '/refresh') {
       refreshAll().then(() => res.writeHead(204).end(), () => res.writeHead(500).end());
       return;
@@ -716,7 +716,7 @@ async function main() {
   if (preview) {
     const previewSensors = startSensors(page);
     const previewPulls = startPulls(page);
-    const previewOthers = [startSprint(page), startCounts(page), startCalendar(page), startWeather(page), startShow(page)];
+    const previewOthers = [startSprint(page), startCalendar(page), startWeather(page), startShow(page)];
     await page.waitForTimeout(Number(process.env.PREVIEW_WAIT_MS || 2000));
     if (process.env.DEBUG_PAGE) console.log('page:', JSON.stringify(await page.evaluate(() => ({ body: document.body.className, setShow: typeof window.setShow, titleFilter: getComputedStyle(document.getElementById('title')).filter }))));
     clearInterval(previewSensors);
@@ -736,7 +736,7 @@ async function main() {
   const receiver = startStatusReceiver(page);
   const sensorTimer = startSensors(page);
   const pullsTimer = startPulls(page);
-  const otherTimers = [startSprint(page), startCounts(page), startCalendar(page), startWeather(page), startLockWatch(page), startShow(page)];
+  const otherTimers = [startSprint(page), startCalendar(page), startWeather(page), startLockWatch(page), startShow(page)];
   let stopping = false;
   const shutdown = async () => {
     stopping = true;
