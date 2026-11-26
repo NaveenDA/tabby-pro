@@ -45,6 +45,11 @@ const DESIGNS = ['hud', 'lanes', 'board', 'orbs', 'cluster', 'matrix'];
 const DESIGN = process.env.DESIGN || 'hud';
 const DESIGN_TOUR = Number(process.env.DESIGN_TOUR || 0); // seconds per design: cycle through all of them, to compare
 const statusCache = new Map(); // the latest status line data per session, so a design can be given it straight after it loads
+// One function per outside source (GitHub, Notion, calendar, weather, counters). "Refresh now" and a page reload call them all.
+const refreshers = [];
+async function refreshAll() {
+  await Promise.allSettled(refreshers.map((fn) => fn()));
+}
 // The CPU and memory dial (the "circular" HUD): the screen fades to it now and then. Its artwork is a third party's
 // theme, so it is not in this repo. Put dial.webm and dial-mask.png in ASSET_DIR (see the README); without them there is no dial.
 const ASSET_DIR = path.join(os.homedir(), '.cache', 'tabby-pro');
@@ -258,11 +263,14 @@ function startPulls(page) {
     try {
       const pulls = await readPulls();
       await page.evaluate((p) => window.setPulls?.(p), pulls);
+      // The GitHub cache: the latest counts and when they were fetched. Anything else on this Mac can read it.
+      await fs.writeFile(path.join(ASSET_DIR, 'github.json'), JSON.stringify({ fetchedAt: Date.now(), ...pulls }, null, 2)).catch(() => {});
     } catch (error) {
       log('pull requests:', error.message.split('\n')[0]);
     }
   };
   push();
+  refreshers.push(push);
   return setInterval(push, PULLS_EVERY);
 }
 
@@ -355,6 +363,29 @@ async function readSprint(token) {
   };
 }
 
+/**
+ * Keep a line of history each time your closed count, total or sprint changes (~/.cache/tabby-pro/sprint-history.jsonl).
+ * Notion keeps no status history, so this is where "closed per day" comes from: a graph can be drawn from it later.
+ */
+async function recordSprint(data) {
+  try {
+    if (!data?.sprint || !data.mine) return;
+    const entry = { at: data.at ?? Date.now(), sprint: data.sprint.name, mineDone: data.mine.done, mineTotal: data.mine.n, done: data.done, total: data.total };
+    const file = path.join(ASSET_DIR, 'sprint-history.jsonl');
+    let last = null;
+    try {
+      const lines = (await fs.readFile(file, 'utf8')).trim().split('\n');
+      last = JSON.parse(lines[lines.length - 1]);
+    } catch {
+      // No history yet.
+    }
+    const same = last && last.sprint === entry.sprint && last.mineDone === entry.mineDone && last.mineTotal === entry.mineTotal && last.done === entry.done && last.total === entry.total;
+    if (!same) await fs.appendFile(file, `${JSON.stringify(entry)}\n`);
+  } catch {
+    // History is a bonus; never let it stop the screen.
+  }
+}
+
 /** Ask Notion every ten minutes. With no token, or no ids, the sprint view is simply not shown. */
 function startSprint(page) {
   const token = notionToken();
@@ -364,18 +395,23 @@ function startSprint(page) {
     const file = process.env.SPRINT_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'sprint.json');
     const pushFile = async () => {
       try {
-        await page.evaluate((s) => window.setSprint?.(s), JSON.parse(await fs.readFile(file, 'utf8')));
+        const data = JSON.parse(await fs.readFile(file, 'utf8'));
+        await page.evaluate((s) => window.setSprint?.(s), data);
+        await recordSprint(data);
       } catch {
         // No file, or not valid JSON: there is no sprint view.
       }
     };
     pushFile();
+    refreshers.push(pushFile);
     return setInterval(pushFile, 60000);
   }
   let lastError = '';
   const push = async () => {
     try {
-      await page.evaluate((s) => window.setSprint?.(s), await readSprint(token));
+      const data = await readSprint(token);
+      await page.evaluate((s) => window.setSprint?.(s), data);
+      await recordSprint(data);
       lastError = '';
     } catch (error) {
       if (error.message !== lastError) log('sprint:', error.message);
@@ -383,6 +419,7 @@ function startSprint(page) {
     }
   };
   push();
+  refreshers.push(push);
   return setInterval(push, NOTION.every);
 }
 
@@ -396,6 +433,7 @@ function startCounts(page) {
     }
   };
   push();
+  refreshers.push(push);
   return setInterval(push, 30000);
 }
 
@@ -428,6 +466,7 @@ function startWeather(page) {
     }
   };
   push();
+  refreshers.push(push);
   return setInterval(push, 20 * 60000);
 }
 
@@ -469,6 +508,10 @@ function startCalendar(page) {
     await push();
   };
   step();
+  refreshers.push(async () => {
+    await refresh();
+    await push();
+  });
   return setInterval(step, 60000);
 }
 
@@ -594,6 +637,32 @@ function pickStatus(json) {
 /** Receives what statusline.sh posts (this Mac only) and hands it to the page. */
 function startStatusReceiver(page) {
   const server = http.createServer((req, res) => {
+    // POST /refresh: pull GitHub, Notion, calendar, weather and counters now ("Refresh now" in the menu, `tabby-pro refresh`).
+    if (req.method === 'POST' && req.url === '/refresh') {
+      refreshAll().then(() => res.writeHead(204).end(), () => res.writeHead(500).end());
+      return;
+    }
+    // POST /ended with { "session_id": "..." }: a Claude Code session has closed, so it leaves the board at once (hooks/session-end.sh).
+    if (req.method === 'POST' && req.url === '/ended') {
+      let ended = '';
+      req.on('data', (chunk) => {
+        ended += chunk;
+        if (ended.length > 10_000) req.destroy();
+      });
+      req.on('end', async () => {
+        try {
+          const id = JSON.parse(ended).session_id;
+          if (id) {
+            statusCache.delete(id);
+            await page.evaluate((x) => window.endSession?.(x), id).catch(() => {});
+          }
+          res.writeHead(204).end();
+        } catch {
+          res.writeHead(400).end();
+        }
+      });
+      return;
+    }
     if (req.method !== 'POST' || req.url !== '/status') {
       res.writeHead(404).end();
       return;
@@ -635,6 +704,7 @@ async function main() {
     const previewPulls = startPulls(page);
     const previewOthers = [startSprint(page), startCounts(page), startCalendar(page), startWeather(page), startShow(page)];
     await page.waitForTimeout(Number(process.env.PREVIEW_WAIT_MS || 2000));
+    if (process.env.DEBUG_PAGE) console.log('page:', JSON.stringify(await page.evaluate(() => ({ body: document.body.className, setShow: typeof window.setShow, titleFilter: getComputedStyle(document.getElementById('title')).filter }))));
     clearInterval(previewSensors);
     for (const timer of previewOthers) if (timer) clearInterval(timer);
     if (previewPulls) clearInterval(previewPulls);
@@ -709,7 +779,28 @@ async function main() {
   const frameMs = 1000 / FPS;
   let sent = 0;
   let windowStart = Date.now();
+  // The page is a module that imports /map.js from the work map server. If that failed (server down while the page loaded), nothing
+  // in the page runs and the screen stays empty for good. Every 15 seconds check that the page's script ran; twice in a row
+  // without it, bring the server back if needed, load the page again and refill it.
+  let lastHealth = Date.now();
+  let unhealthy = 0;
   while (!stopping) {
+    if (Date.now() - lastHealth >= 15000) {
+      lastHealth = Date.now();
+      const ok = await page.evaluate(() => typeof window.setStatus === 'function').catch(() => false);
+      unhealthy = ok ? 0 : unhealthy + 1;
+      if (unhealthy >= 2) {
+        unhealthy = 0;
+        log('the page did not start: loading it again');
+        try {
+          await ensureWorkMap();
+          await gotoDesign(page, DESIGN, DESIGN_TOUR > 0);
+          await refreshAll();
+        } catch (error) {
+          log('reload failed:', error.message.split('\n')[0]);
+        }
+      }
+    }
     const started = Date.now();
     try {
       await sendPicture(await page.screenshot({ type: 'jpeg', quality: 85 }));

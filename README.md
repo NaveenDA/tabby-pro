@@ -108,6 +108,14 @@ Without them there is no dial, and nothing else changes. The numbers are drawn b
 
 Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so about 12 a second. The screen shows plain pictures, so there is no touch and nothing to click.
 
+## Day to day
+
+- **Menu bar app (`menubar/build.sh`, installs `/Applications/Tabby Pro.app`):** a cat that runs faster as the Mac gets busier. Start, stop and restart the screen, **Refresh data now**, choose what the screen shows (including "only this one" and **Session titles and file names**, which blurs the words that could name a customer), open at login.
+- **`tabby-pro refresh`:** the same as Refresh data now, from a terminal. `tabby-pro status` says whether the feed is running.
+- **Hooks (in `~/.claude/settings.json`):** `statusline.sh` (live data), `auto-title.sh` (UserPromptSubmit: names a session from its first words, then a short Haiku title after your third prompt, never touching a name you set), `session-end.sh` (SessionEnd: a closed session leaves the board at once).
+- **Caches in `~/.cache/tabby-pro/`:** `sprint.json` (the Notion sprint; written by the feed with a Notion token, or by hand), `github.json` (the latest pull request counts and when they were fetched), `calendar.json`, and `sprint-history.jsonl` (one line each time your closed count changes, the start of a closed-per-day graph).
+- **Self-healing:** the feed starts the work map server if it is down, and reloads the page if its script did not start.
+
 ## Limits
 
 - A session counts as "your turn" only when the work map records a question (the question tool). Native permission prompts are not recorded by the plugin, so a session stuck on one looks like it is working.
@@ -119,6 +127,9 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 
 - `lcd.cjs`: the feed that draws the page and sends pictures to the screen
 - `lcd.html`: the page, 1920 x 462
-- `statusline.sh`: the Claude Code status line script
+- `statusline.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
+- `tabby-pro`: the command line (`refresh`, `status`)
+- `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
+- `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
 - `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
 - `examples/slides.cjs`: an older version that rotates still slides (work map cards, clock, system dial)

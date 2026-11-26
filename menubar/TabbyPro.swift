@@ -94,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(.separator())
     menu.addItem(toggleItem)
     menu.addItem(restartItem)
+    let refreshItem = NSMenuItem(title: "Refresh data now", action: #selector(refreshData), keyEquivalent: "r")
+    refreshItem.target = self
+    menu.addItem(refreshItem)
     menu.addItem(.separator())
     let logItem = NSMenuItem(title: "Open the log", action: #selector(openLog), keyEquivalent: "")
     logItem.target = self
@@ -205,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ("tiles", "review", "Pull requests to review"), ("tiles", "sprint", "Sprint"), ("tiles", "messages", "Slack and email"),
     ("heading", "", "Other"),
     ("top", "pet", "The running cat"), ("top", "meetingAlert", "Meeting alert"),
+    ("top", "names", "Session titles and file names"),
   ]
   var showBoxes: [NSButton] = []
 
@@ -320,6 +324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func toggle() { isRunning() ? stop() : start(); refresh() }
+
+  /// Ask the feed to pull GitHub, Notion, the calendar, the weather and the counters right now (the same as `tabby-pro refresh`).
+  @objc func refreshData() {
+    guard let url = URL(string: "http://127.0.0.1:47323/refresh") else { return }
+    var request = URLRequest(url: url, timeoutInterval: 60)
+    request.httpMethod = "POST"
+    URLSession.shared.dataTask(with: request).resume()
+  }
 
   @objc func restart() {
     stop()

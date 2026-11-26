@@ -310,6 +310,8 @@
   .row.s-error .d{background:var(--red)}
   .row .m{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
   .row .n{overflow:hidden;text-overflow:ellipsis;color:var(--ink);line-height:24px}
+  /* "Session titles and file names" unticked in the menu: the words that could name a customer are blurred, the states and numbers stay. */
+  html.private #title, html.private #folder, html.private #what, html.private #recent, html.private .row .n{filter:blur(9px)}
   .row .sub{font-size:14px;line-height:17px;letter-spacing:1px;color:var(--faint);overflow:hidden;text-overflow:ellipsis}
   .row .sub b{color:var(--blue);font-weight:600}
   .row.s-idle .n{color:var(--faint)}
@@ -453,6 +455,11 @@ window.setStatus = s => {
     const cur = lastLimit[key]
     if (!cur || n.resetsAt > cur.resetsAt || (n.resetsAt === cur.resetsAt && n.pct >= cur.pct)) lastLimit[key] = { ...n }
   }
+}
+// A Claude Code session closed (the SessionEnd hook tells the feed): it leaves the board now, not after GONE_MS of silence.
+window.endSession = id => {
+  sessions.delete(id)
+  statuses.delete(id)
 }
 let focusId = ''
 let waitingNow = false // is any session waiting on you? The dial never covers a question.
@@ -784,6 +791,7 @@ const viewList = () => VIEWS.filter(viewOn)
 window.setShow = s => {
   show = { views: s?.views ?? {}, tiles: s?.tiles ?? {}, pet: s?.pet !== false, meetingAlert: s?.meetingAlert !== false, only: s?.only ?? null }
   $('pet').style.display = show.pet ? '' : 'none'
+  document.documentElement.classList.toggle('private', s?.names === false) // on <html>: the page rewrites the body's class every tick
   paintInfo()
   keepOnly()
 }
