@@ -4,29 +4,34 @@ import Cocoa
 import ServiceManagement
 
 enum TabbyPro {
-  /// The five RunCat365 cat frames (Apache 2.0, see NOTICE), as template images so the menu bar tints them for light and dark.
-  static let frames: [NSImage] = (0..<5).compactMap { index in
-    guard let url = Bundle.main.url(forResource: "cat_\(index)", withExtension: "png"), let image = NSImage(contentsOf: url) else { return nil }
-    return solid(image)
-  }
-
-  /// The cat is drawn with soft, see-through edges (under half of its visible pixels are fully solid), which look faint at menu bar size.
-  /// Every visible pixel is made about three times more solid, so the cat reads at full strength. The pixels are black, so only opacity changes.
-  static func solid(_ image: NSImage) -> NSImage {
-    let size = NSSize(width: 22, height: 22)
-    image.size = size
-    guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { image.isTemplate = true; return image }
-    let width = source.width, height = source.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { image.isTemplate = true; return image }
-    context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
-    for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = UInt8(min(255, Int(pixels[i]) * 3)) }
-    guard let bolder = context.makeImage() else { image.isTemplate = true; return image }
-    let result = NSImage(cgImage: bolder, size: size)
-    result.isTemplate = true
-    return result
-  }
+  /// The menu bar icon: a wide bar screen with two cat ears and two eyes, the cat that watches your sessions. Drawn in code, so it is
+  /// sharp at any scale, and a template image, so the menu bar tints it for light and dark.
+  static let icon: NSImage = {
+    let image = NSImage(size: NSSize(width: 26, height: 18), flipped: false) { _ in
+      NSColor.black.setFill()
+      NSColor.black.setStroke()
+      // The screen: a wide rounded bar.
+      let screen = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: 23, height: 11), xRadius: 3.2, yRadius: 3.2)
+      screen.lineWidth = 1.7
+      screen.stroke()
+      // The ears, sitting on the top edge.
+      for ear in [[(3.4, 11.6), (3.4, 16.8), (8.6, 11.6)], [(22.6, 11.6), (22.6, 16.8), (17.4, 11.6)]] {
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: ear[0].0, y: ear[0].1))
+        path.line(to: NSPoint(x: ear[1].0, y: ear[1].1))
+        path.line(to: NSPoint(x: ear[2].0, y: ear[2].1))
+        path.close()
+        path.fill()
+      }
+      // The eyes.
+      for x in [9.4, 16.6] {
+        NSBezierPath(ovalIn: NSRect(x: x - 1.8, y: 5.2, width: 3.6, height: 3.6)).fill()
+      }
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }()
 }
 
 /// CPU and memory of this Mac, read straight from the kernel (no commands, no cost).
@@ -90,13 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var netTimer: Timer?
   var timer: Timer?
   var sampler: Timer?
-  var frame = 0
   var cpuNow = 0.0
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
     if let button = item.button {
-      button.image = TabbyPro.frames.last
+      button.image = TabbyPro.icon
       button.toolTip = "Tabby Pro"
     }
     let menu = NSMenu()
@@ -135,25 +139,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     sampler = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.sample() }
     probeInternet()
     netTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.probeInternet() }
-    runStep()
   }
 
-  // MARK: the running cat and the numbers
+  // MARK: the numbers in the menu
 
-  /// The cat runs faster the busier the CPU is, and the change is exaggerated so it shows: a frame every 0.18 s when quiet, 0.08 s at a load of 20,
-  /// and the fastest 0.03 s from a load of 30 up.
-  func runStep() {
-    if !TabbyPro.frames.isEmpty {
-      frame = (frame + 1) % TabbyPro.frames.count
-      item.button?.image = TabbyPro.frames[frame]
-    }
-    let delay = max(0.03, 0.18 - cpuNow * 0.005)
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.runStep() }
-  }
-
-  /// Every second: read the machine, and set how hard the cat runs. The cat is a "is it the machine?" gauge:
-  /// it runs as fast as the busiest of the CPU and the memory pressure says, so a short spike shows at once and fades as it passes.
-  /// A small dot beside it is the "is it the internet?" gauge: green, amber (slow) or red (no answer).
+  /// Every second: read the machine for the load line in the menu (the busier of the CPU and the memory pressure).
+  /// A small dot beside the icon is the "is it the internet?" gauge: amber (slow) or red (no answer).
   func sample() {
     let cpu = Stats.cpu()
     let pressure = Stats.memoryPressure() // 1 normal, 2 warning, 4 critical
@@ -198,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       colour = .systemRed
       netItem.title = "Internet  no answer"
     }
-    // The dot only shows when the internet is slow or down; a healthy connection leaves the cat alone.
+    // The dot only shows when the internet is slow or down; a healthy connection leaves the icon alone.
     if let ms = latency, ms <= 150 {
       item.button?.title = ""
       item.button?.imagePosition = .imageOnly

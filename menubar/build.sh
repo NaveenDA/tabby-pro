@@ -27,7 +27,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 mkdir -p "$app/Contents/Resources"
-cp "$repo"/assets/runner/cat_*.png "$app/Contents/Resources/"
 # The app icon (made by menubar/make-icon.cjs); Finder, Raycast and the Dock show it.
 cp "$here/TabbyPro.icns" "$app/Contents/Resources/TabbyPro.icns"
 # A fixed signing identity, so macOS remembers the permissions you grant (Calendar, login item) across rebuilds. An ad hoc
