@@ -1147,7 +1147,8 @@ function paintSprint() {
   const byPriority = (a, b) => (rank[a.priority] ?? 4) - (rank[b.priority] ?? 4) || (a.due ?? '9').localeCompare(b.due ?? '9')
   const order = [...done, ...review.slice().sort(byPriority), ...doNow.slice().sort(byPriority), ...next.slice().sort(byPriority)]
   const addedCount = tasks.filter(isAdded).length
-  const colourOf = t => t.status === 'Done' ? '#6fdc8c' : ({ Urgent: '#e8654f', High: '#ffb224', Medium: '#6aa8ff' }[t.priority] ?? '#33436a')
+  const priorityColour = t => ({ Urgent: '#e8654f', High: '#ffb224', Medium: '#6aa8ff' }[t.priority] ?? '#33436a')
+  const colourOf = t => t.status === 'Done' ? '#6fdc8c' : priorityColour(t)
 
   // Left: the task dial. Every task is one segment, in the order done, review, now, next, coloured by priority.
   // A cyan cap marks a task added since the sprint started; a white dot marks one that is overdue. The centre is the days left.
@@ -1156,11 +1157,18 @@ function paintSprint() {
   const segs = order.map((t, i) => {
     const a = -Math.PI / 2 + i * step + gap / 2, b = a + step - gap, m = (a + b) / 2
     const late = t.status !== 'Done' && t.due && t.due < today
-    return `<polygon points="${P(r0, a)} ${P(r1, a)} ${P(r1, b)} ${P(r0, b)}" fill="${colourOf(t)}" opacity="${t.status === 'Not Started' ? 0.7 : 0.95}"/>` +
+    // A closed task is green, but its inner tip keeps the colour of its priority, so a full green ring still shows what was closed.
+    const tip = t.status === 'Done' ? `<polygon points="${P(r0, a)} ${P(r0 + 12, a)} ${P(r0 + 12, b)} ${P(r0, b)}" fill="${priorityColour(t)}"/>` : ''
+    // A task in review is striped in its priority colour.
+    const fill = t.status === 'In Review' ? `url(#rv${priorityColour(t).slice(1)})` : colourOf(t)
+    return `<polygon points="${P(r0, a)} ${P(r1, a)} ${P(r1, b)} ${P(r0, b)}" fill="${fill}" opacity="${t.status === 'Not Started' ? 0.7 : 0.95}"/>` + tip +
       (isAdded(t) ? `<polygon points="${P(r1 + 5, a)} ${P(r1 + 11, a)} ${P(r1 + 11, b)} ${P(r1 + 5, b)}" fill="#4de3ff"/>` : '') +
       (late ? `<circle cx="${(cx + (r1 + 24) * Math.cos(m)).toFixed(1)}" cy="${(cy + (r1 + 24) * Math.sin(m)).toFixed(1)}" r="4.5" fill="#f2f6ff"/>` : '')
   }).join('')
-  $('spring').innerHTML = `<svg width="660" height="462" viewBox="0 0 660 462">${segs}` +
+  // One striped pattern per priority colour: the colour with diagonal dark lines across it.
+  const stripes = ['#e8654f', '#ffb224', '#6aa8ff', '#33436a'].map(c =>
+    `<pattern id="rv${c.slice(1)}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="${c}"/><rect width="4.5" height="9" fill="#0b1020" opacity="0.38"/></pattern>`).join('')
+  $('spring').innerHTML = `<svg width="660" height="462" viewBox="0 0 660 462"><defs>${stripes}</defs>${segs}` +
     `<text x="${cx}" y="${cy + 22}" text-anchor="middle" font-weight="700" font-size="74" fill="#f2f6ff" style="font-family:'Space Grotesk','DIN Alternate','Helvetica Neue',Arial,sans-serif">${daysLeft ?? '--'}</text>` +
     `<text x="${cx}" y="${cy + 54}" text-anchor="middle" font-size="13" letter-spacing="5" fill="#7488ad">${daysLeft === 1 ? 'DAY' : 'DAYS'} LEFT</text></svg>`
 

@@ -18,7 +18,8 @@
  *   TRCC_BIN      path to the trcc command     (default ~/.local/bin/trcc)
  *   API_PORT      port of the trcc API         (default 8765)
  *   WORK_MAP_URL  the work map server          (default http://127.0.0.1:47321)
- *   FPS           pictures per second to send  (default 12)
+ *   FPS           pictures per second to send  (default 6)
+ *   JPEG_QUALITY  picture quality, 1 to 100    (default 70)
  */
 const { chromium } = require('playwright');
 const { spawn, execFile } = require('node:child_process');
@@ -35,7 +36,9 @@ const TRCC = process.env.TRCC_BIN || path.join(os.homedir(), '.local/bin/trcc');
 const API_PORT = Number(process.env.API_PORT || 8765);
 const BASE = `http://127.0.0.1:${API_PORT}/devices/${DEVICE}/display`;
 const WORK_MAP_URL = (process.env.WORK_MAP_URL || 'http://127.0.0.1:47321').replace(/\/$/, '');
-const FPS = Number(process.env.FPS || 12);
+// The screen's firmware hung after 13 to 95 minutes at 12 pictures a second of quality 85 (about 1 MB/s), so the default is gentler.
+const FPS = Number(process.env.FPS || 6);
+const JPEG_QUALITY = Number(process.env.JPEG_QUALITY || 70);
 const PIN = process.env.PIN || ''; // show one session, by part of its name, instead of choosing
 const STATUS_PORT = Number(process.env.STATUS_PORT || 47323); // where statusline.sh posts
 const THEME = process.env.THEME || ''; // hud (default), terminal, blueprint, neon, paper, minimal
@@ -144,6 +147,21 @@ async function ensureApi() {
     await sleep(500);
   }
   throw new Error('the trcc API did not start');
+}
+
+/** Stop the trcc driver and its daemon and start them again: a fresh hold on the USB device, which a replugged cable needs. */
+async function restartDriver() {
+  await run('/usr/bin/pkill', ['-f', 'trcc api']).catch(() => {});
+  await run('/usr/bin/pkill', ['-f', 'trcc daemon']).catch(() => {});
+  await sleep(3000);
+  apiProcess = null;
+  await ensureApi();
+  await prepareScreen().catch(() => {});
+}
+
+/** A macOS notification, so a stuck screen is noticed even when nobody is looking at the log. */
+async function notify(message) {
+  await run('/usr/bin/osascript', ['-e', `display notification ${JSON.stringify(message)} with title "Tabby Pro"`]).catch(() => {});
 }
 
 /** Plain pictures only: no video, no theme artwork, no number overlay on top. */
@@ -798,6 +816,9 @@ async function main() {
   // without it, bring the server back if needed, load the page again and refill it.
   let lastHealth = Date.now();
   let unhealthy = 0;
+  let failures = 0; // refused pictures in a row
+  let stalledSince = 0; // when the screen stopped answering, or 0
+  let lastJpeg = null; // the picture the screen shows now
   while (!stopping) {
     if (Date.now() - lastHealth >= 15000) {
       lastHealth = Date.now();
@@ -815,12 +836,43 @@ async function main() {
         }
       }
     }
+    // The screen's firmware can hang (trcc then logs "USB write ... timed out" and every picture is refused). Only a replug clears
+    // it, and a stream of refused pictures does not help, so after a minute of refusals stop sending, say so, and every 30 seconds
+    // restart the driver and try one picture. A replugged cable is picked up that way without anyone touching the Mac.
+    if (stalledSince) {
+      await sleep(30000);
+      try {
+        await restartDriver();
+        await sendPicture(await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY }));
+        log(`the screen answers again after ${Math.round((Date.now() - stalledSince) / 60000)} minutes`);
+        notify('The screen is back.');
+        stalledSince = 0;
+        failures = 0;
+        lastJpeg = null;
+      } catch {
+        // Still stuck: try again in 30 seconds.
+      }
+      continue;
+    }
     const started = Date.now();
     try {
-      await sendPicture(await page.screenshot({ type: 'jpeg', quality: 85 }));
-      sent += 1;
+      const jpeg = await page.screenshot({ type: 'jpeg', quality: JPEG_QUALITY });
+      // A picture identical to the one on the screen is not sent again: fewer writes to hardware that can hang.
+      if (!lastJpeg || !jpeg.equals(lastJpeg)) {
+        lastJpeg = null;
+        await sendPicture(jpeg);
+        lastJpeg = jpeg;
+        sent += 1;
+      }
+      failures = 0;
     } catch (error) {
       log(error.message.split('\n')[0]);
+      failures += 1;
+      if (failures >= 8) {
+        stalledSince = Date.now();
+        log('the screen stopped answering: pausing. Unplug and replug its USB cable; the feed notices and carries on.');
+        notify('The screen stopped answering. Unplug and replug its USB cable.');
+      }
       await sleep(2000);
     }
     if (Date.now() - windowStart >= 30000) {
