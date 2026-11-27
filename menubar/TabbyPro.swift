@@ -7,9 +7,25 @@ enum TabbyPro {
   /// The five RunCat365 cat frames (Apache 2.0, see NOTICE), as template images so the menu bar tints them for light and dark.
   static let frames: [NSImage] = (0..<5).compactMap { index in
     guard let url = Bundle.main.url(forResource: "cat_\(index)", withExtension: "png"), let image = NSImage(contentsOf: url) else { return nil }
-    image.size = NSSize(width: 22, height: 22)
-    image.isTemplate = true
-    return image
+    return solid(image)
+  }
+
+  /// The cat is drawn with soft, see-through edges (under half of its visible pixels are fully solid), which look faint at menu bar size.
+  /// Every visible pixel is made about three times more solid, so the cat reads at full strength. The pixels are black, so only opacity changes.
+  static func solid(_ image: NSImage) -> NSImage {
+    let size = NSSize(width: 22, height: 22)
+    image.size = size
+    guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { image.isTemplate = true; return image }
+    let width = source.width, height = source.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { image.isTemplate = true; return image }
+    context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+    for i in stride(from: 3, to: pixels.count, by: 4) { pixels[i] = UInt8(min(255, Int(pixels[i]) * 3)) }
+    guard let bolder = context.makeImage() else { image.isTemplate = true; return image }
+    let result = NSImage(cgImage: bolder, size: size)
+    result.isTemplate = true
+    return result
   }
 }
 
@@ -124,13 +140,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   // MARK: the running cat and the numbers
 
-  /// The cat runs faster the busier the CPU is, like RunCat: a frame every 0.20 s when quiet down to 0.03 s at full tilt (a load of 80 is 0.064 s).
+  /// The cat runs faster the busier the CPU is, and the change is exaggerated so it shows: a frame every 0.18 s when quiet, 0.08 s at a load of 20,
+  /// and the fastest 0.03 s from a load of 30 up.
   func runStep() {
     if !TabbyPro.frames.isEmpty {
       frame = (frame + 1) % TabbyPro.frames.count
       item.button?.image = TabbyPro.frames[frame]
     }
-    let delay = max(0.03, 0.20 - cpuNow * 0.0017)
+    let delay = max(0.03, 0.18 - cpuNow * 0.005)
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.runStep() }
   }
 
