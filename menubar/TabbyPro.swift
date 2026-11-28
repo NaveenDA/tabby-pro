@@ -328,7 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     _ = shell("/usr/bin/pkill", ["-f", "(^|/)node lcd\\.cjs$"])
     // The feed blanks the screen as it quits. Wait for it to finish (up to 5 seconds) before the rest is cleared.
     for _ in 0..<25 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
-    _ = shell("/usr/bin/pkill", ["-f", "trcc api"])
+    // Killed outright: told to quit while it retries a hung screen, trcc can crash in libusb (see restartDriver in lcd.cjs).
+    _ = shell("/usr/bin/pkill", ["-9", "-f", "trcc api"])
   }
 
   @objc func toggle() { isRunning() ? stop() : start(); refresh() }

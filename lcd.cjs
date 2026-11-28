@@ -58,6 +58,10 @@ async function refreshAll() {
 // theme, so it is not in this repo. Put dial.webm and dial-mask.png in ASSET_DIR (see the README); without them there is no dial.
 const ASSET_DIR = path.join(os.homedir(), '.cache', 'tabby-pro');
 const run = promisify(execFile);
+// Started from the menu bar app, the feed gets the short PATH a Mac app has, without Homebrew, so `gh` was not found.
+for (const dir of ['/opt/homebrew/bin', '/usr/local/bin']) {
+  if (!(process.env.PATH ?? '').split(':').includes(dir)) process.env.PATH = `${process.env.PATH ?? ''}:${dir}`;
+}
 
 // Settings for this machine, kept out of git: config.local.json next to this file. Environment variables win over it.
 // { "prOwner": "your-github-org", "views": "dial,flip,review", "viewEvery": 60, "viewFor": 10 }
@@ -151,8 +155,11 @@ async function ensureApi() {
 
 /** Stop the trcc driver and its daemon and start them again: a fresh hold on the USB device, which a replugged cable needs. */
 async function restartDriver() {
-  await run('/usr/bin/pkill', ['-f', 'trcc api']).catch(() => {});
-  await run('/usr/bin/pkill', ['-f', 'trcc daemon']).catch(() => {});
+  // SIGKILL, not a polite quit: a trcc told to quit while it retries a hung screen can crash in libusb as it shuts down (seen
+  // 2026-11-27), and macOS then shows a "Python quit unexpectedly" box. Killed outright, it has no shutdown to trip over, and
+  // macOS frees the USB device all the same.
+  await run('/usr/bin/pkill', ['-9', '-f', 'trcc api']).catch(() => {});
+  await run('/usr/bin/pkill', ['-9', '-f', 'trcc daemon']).catch(() => {});
   await sleep(3000);
   apiProcess = null;
   await ensureApi();
@@ -269,8 +276,29 @@ async function readPulls() {
     }
     return { total: list.length, drafts: list.filter((pr) => pr.isDraft).length, repos: [...byRepo.values()].sort((a, b) => b.n - a.n) };
   };
-  const [mine, review] = await Promise.all([count('--author=@me'), count('--review-requested=@me')]);
-  return { open: mine.total, drafts: mine.drafts, review: review.total, openRepos: mine.repos, reviewRepos: review.repos, at: Date.now() };
+  const [mine, review, each] = await Promise.all([count('--author=@me'), count('--review-requested=@me'), readMyPulls().catch(() => null)]);
+  return {
+    open: mine.total, drafts: mine.drafts, review: review.total, openRepos: mine.repos, reviewRepos: review.repos,
+    mine: each, repos: config.prRepos ?? null, at: Date.now(),
+  };
+}
+
+// Each of your open pull requests, for the ring on the review view: its repository, the day it was opened, its stage and whether its
+// checks fail. Still no titles. One GraphQL search, because the plain search cannot give review decisions or check results.
+const MY_PULLS_QUERY = 'query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{repository{name} createdAt isDraft reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}';
+async function readMyPulls() {
+  const { stdout } = await run('gh', ['api', 'graphql', '-f', `q=is:pr is:open author:@me org:${PR_OWNER}`, '-f', `query=${MY_PULLS_QUERY}`], { timeout: 30000 });
+  const nodes = JSON.parse(stdout).data?.search?.nodes ?? [];
+  return nodes.filter((pr) => pr.repository).map((pr) => {
+    const checks = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state;
+    return {
+      repo: pr.repository.name,
+      opened: pr.createdAt,
+      // Draft first; then what the reviewers decided. No decision yet counts as waiting for review.
+      stage: pr.isDraft ? 'draft' : pr.reviewDecision === 'CHANGES_REQUESTED' ? 'changes' : pr.reviewDecision === 'APPROVED' ? 'ready' : 'review',
+      failing: checks === 'FAILURE' || checks === 'ERROR',
+    };
+  });
 }
 
 /** Ask GitHub every PULLS_EVERY (10 minutes by default), and hand the page the counts. Without a prOwner the review view is simply not shown. */
