@@ -1,7 +1,22 @@
 // A menu bar app that starts and stops the bar screen feed (node lcd.cjs) and can open at login.
 // Build it with ./build.sh. It has no window and no Dock icon, only the menu bar item.
 import Cocoa
+import IOKit
 import ServiceManagement
+
+/// Is the screen (the Trofeo Vision, USB 0416:5408) plugged in? Asked of IOKit, so it needs neither the driver nor the feed.
+func screenPlugged() -> Bool {
+  guard let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary? else { return false }
+  match["idVendor"] = 0x0416
+  match["idProduct"] = 0x5408
+  var found: io_iterator_t = 0
+  guard IOServiceGetMatchingServices(kIOMainPortDefault, match as CFDictionary, &found) == KERN_SUCCESS else { return false }
+  defer { IOObjectRelease(found) }
+  let device = IOIteratorNext(found)
+  guard device != 0 else { return false }
+  IOObjectRelease(device)
+  return true
+}
 
 enum TabbyPro {
   /// The menu bar icon: a wide bar screen with two cat ears and two eyes, the cat that watches your sessions. Drawn in code, so it is
@@ -91,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let cpuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let memItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let netItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  let quitStopItem = NSMenuItem(title: "Quit and stop the screen", action: #selector(quitAndStop), keyEquivalent: "q")
+  let quitKeepItem = NSMenuItem(title: "Quit, keep the screen showing", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+  var missingChecks = 0 // refreshes in a row with no screen plugged in
+  var stoppedForNoScreen = false // the app stopped the feed because the screen went; it starts it again when the screen is back
   var latency: Double? = 0
   var netTimer: Timer?
   var timer: Timer?
@@ -105,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let menu = NSMenu()
     menu.delegate = self
-    for entry in [toggleItem, restartItem, autoStartItem, loginItem] { entry.target = self }
+    for entry in [toggleItem, restartItem, autoStartItem, loginItem, quitStopItem] { entry.target = self }
     menu.addItem(cpuItem)
     menu.addItem(memItem)
     menu.addItem(netItem)
@@ -127,12 +146,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(autoStartItem)
     menu.addItem(loginItem)
     menu.addItem(.separator())
-    let quit = NSMenuItem(title: "Quit (leaves the screen as it is)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    menu.addItem(quit)
+    // Two ways out. Quit and stop ends the feed and the driver too. Keeping the screen showing only makes sense with a screen
+    // plugged in and the feed running, so that one is hidden otherwise.
+    menu.addItem(quitStopItem)
+    menu.addItem(quitKeepItem)
     item.menu = menu
 
     if defaults.object(forKey: "autoStart") == nil { defaults.set(true, forKey: "autoStart") }
-    if defaults.bool(forKey: "autoStart") && !isRunning() { start() }
+    // With no screen plugged in, wait for it: refresh() starts the feed when the screen appears.
+    if defaults.bool(forKey: "autoStart") && !isRunning() {
+      if screenPlugged() { start() } else { stoppedForNoScreen = true }
+    }
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
     sample()
@@ -302,15 +326,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func isRunning() -> Bool { shell("/usr/bin/pgrep", ["-f", "(^|/)node lcd\\.cjs$"]) == 0 }
 
   func refresh() {
-    let running = isRunning()
-    stateItem.title = running ? "Screen is running" : "Screen is stopped"
+    var running = isRunning()
+    let plugged = screenPlugged()
+    // No screen for two checks in a row (about 6 seconds): stop the feed and the driver, so nothing is drawn, sent or retried.
+    // When the screen comes back, start again, but only if it was this that stopped them, never after a Stop from the menu.
+    missingChecks = plugged ? 0 : missingChecks + 1
+    if running && missingChecks >= 2 {
+      stop()
+      stoppedForNoScreen = true
+      running = false
+    } else if plugged && stoppedForNoScreen && !running {
+      stoppedForNoScreen = false
+      start()
+      running = true
+    }
+    stateItem.title = !plugged ? "No screen plugged in" : running ? "Screen is running" : "Screen is stopped"
     toggleItem.title = running ? "Stop screen" : "Start screen"
-    restartItem.isEnabled = running
+    toggleItem.isEnabled = plugged || running
+    restartItem.isEnabled = running && plugged
+    quitKeepItem.isHidden = !(plugged && running)
     autoStartItem.state = defaults.bool(forKey: "autoStart") ? .on : .off
     loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) { refresh(); refreshShowChecks() }
+
+  /// macOS asks this before it shows each item of ours, and its answer wins over isEnabled. With no screen there is nothing to
+  /// start or restart.
+  @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    if menuItem === toggleItem || menuItem === restartItem { return menuItem.isEnabled }
+    return true
+  }
 
   // MARK: actions
 
@@ -330,9 +376,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     for _ in 0..<25 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
     // Killed outright: told to quit while it retries a hung screen, trcc can crash in libusb (see restartDriver in lcd.cjs).
     _ = shell("/usr/bin/pkill", ["-9", "-f", "trcc api"])
+    _ = shell("/usr/bin/pkill", ["-9", "-f", "trcc daemon"])
   }
 
-  @objc func toggle() { isRunning() ? stop() : start(); refresh() }
+  @objc func toggle() {
+    if isRunning() { stop(); stoppedForNoScreen = false } else { start() }
+    refresh()
+  }
+
+  /// Stop the feed and the driver, then quit: nothing of Tabby Pro is left running.
+  @objc func quitAndStop() {
+    stop()
+    NSApp.terminate(nil)
+  }
 
   /// Ask the feed to pull GitHub, Notion, the calendar and the weather right now (the same as `tabby-pro refresh`).
   @objc func refreshData() {
