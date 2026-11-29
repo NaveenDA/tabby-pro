@@ -854,9 +854,28 @@ window.setLocked = on => {
   locked = on
   showView(on ? 'flip' : null)
 }
+// With no Claude Code session, the board has nothing to show, so the screen rests on a home view instead: the dial (clock,
+// weather, meeting, reviews, sprint), or the flip clock without the dial's artwork. The other views still take their turns over
+// it, and the board comes back the moment a session starts. The empty board's "Type /lot" shows only with both turned off.
+const idle = () => document.body.classList.contains('none')
+function home() {
+  if (!idle()) return null
+  if (viewOn('dial') && READY.dial()) return 'dial'
+  if (viewOn('flip')) return 'flip'
+  return null
+}
+let resting = false // the home view is up because no session runs
+setInterval(() => {
+  if (Date.now() < alertUntil || locked) return
+  if (shown === null && home()) showView(null) // the last session ended: rest on the home view
+  // A session started (back to the board), or the dial became ready after the page rested on the flip clock.
+  else if (resting && home() !== shown) showView(null)
+}, 1000)
 function showView(name) {
+  resting = false
   if (Date.now() < alertUntil) name = 'meet' // a meeting alert beats everything, a question and a locked screen included
   else if (locked) name = 'flip'
+  else if (name === null && home()) { name = home(); resting = true }
   shown = name
   for (const n of ['dial', 'flip', 'review', 'sprint', 'calendar', 'meet']) $(n).classList.toggle('on', n === name)
 }
