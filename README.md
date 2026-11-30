@@ -4,6 +4,10 @@ Tabby Pro is a live attention board for Claude Code, shown on a small USB bar sc
 
 It answers one question at a glance: **what is Claude Code doing, and does any session need me?**
 
+![Tabby Pro on the desk](docs/desk-close.jpg)
+
+![The bar screen beside a laptop and two monitors](docs/desk-wide.jpg)
+
 ![The board and the views that take turns on it (made-up data)](docs/views.png)
 
 - The **left** side is for the agent: the session in focus, its state, what it is doing right now, its last actions, and its cost and running time.
@@ -136,7 +140,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
 - `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
 - `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
-- `docs/views.png`: the screenshots at the top of this file
+- `docs/`: the photos and screenshots at the top of this file
 
 ## Licence
 
