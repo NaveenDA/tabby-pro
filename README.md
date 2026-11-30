@@ -135,3 +135,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
 - `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
 - `examples/slides.cjs`: an older version that rotates still slides (work map cards, clock, system dial)
+
+## Licence
+
+MIT, see `LICENSE`. The running cat frames in `assets/runner/` are RunCat365's, under Apache 2.0 (see `NOTICE`).
