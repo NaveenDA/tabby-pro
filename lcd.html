@@ -1298,7 +1298,7 @@ function prRing(list, repos) {
     const counts = {}
     prs.forEach(p => { counts[p.repo] = (counts[p.repo] ?? 0) + 1 })
     named = Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 2)
-      .map(([name], i) => [name, { label: name.replace(/^pesto-/, '').toUpperCase().slice(0, 14), colour: PALETTE[i] }]))
+      .map(([name], i) => [name, { label: name.toUpperCase().slice(0, 14), colour: PALETTE[i] }]))
   }
   const colourOf = p => named[p.repo]?.colour ?? GREY
   const reach = age => Math.min(1, Math.sqrt(Math.max(age, 0.5) / 210))

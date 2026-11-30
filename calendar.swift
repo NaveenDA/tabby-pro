@@ -1,6 +1,6 @@
 // Prints today's events from the Mac's Calendar as JSON, in the shape the calendar view reads.
 //   swift calendar.swift --list                 lists the calendar names
-//   swift calendar.swift "Work" "Pesto"         today's events from calendars with these names (none given: all)
+//   swift calendar.swift "Work" "Team"          today's events from calendars with these names (none given: all)
 import EventKit
 import Foundation
 
