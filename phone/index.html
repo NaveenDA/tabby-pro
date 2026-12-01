@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tabby Pro">
+<meta name="theme-color" content="#000000">
+<title>Tabby Pro</title>
+<!--
+  Tabby Pro on an iPhone, held sideways like StandBy. Served by phone/server.cjs, which streams the data (/stream).
+  Swipe left and right between the screens. The clock and the month need nothing from the Mac; the agenda reads the calendar.
+-->
+<style>
+  :root{
+    --bg:#000;--ink:#fff;--dim:#8e8e93;--faint:#3a3a3c;--red:#ff453a;--orange:#ff9f0a;--amber:#ffb224;
+    /* One unit that fits the screen held sideways: the page is designed on a 216 x 100 grid (iPhone 13 is 844 x 390). */
+    --u:min(1dvh,calc(100vw / 216));
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Arial,sans-serif;
+  }
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--font);
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overflow:hidden;overscroll-behavior:none}
+  #pages{position:fixed;inset:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch}
+  #pages::-webkit-scrollbar{display:none}
+  .page{flex:0 0 100vw;height:100dvh;scroll-snap-align:center;scroll-snap-stop:always;box-sizing:border-box;
+    padding:calc(var(--u)*4) max(calc(var(--u)*6),env(safe-area-inset-right)) calc(var(--u)*4) max(calc(var(--u)*6),env(safe-area-inset-left));
+    display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*10)}
+
+  /* Page dots: shown for a moment after a swipe or a tap, then gone so the screen stays clean. */
+  #dots{position:fixed;left:50%;bottom:max(calc(var(--u)*2.5),env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:calc(var(--u)*1.6);
+    opacity:0;transition:opacity .5s;pointer-events:none}
+  #dots.on{opacity:1}
+  #dots i{width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;background:var(--faint)}
+  #dots i.on{background:var(--ink)}
+  /* A small red dot when the Mac stops answering. */
+  #link{position:fixed;top:max(calc(var(--u)*3),env(safe-area-inset-top));right:max(calc(var(--u)*3),env(safe-area-inset-right));
+    width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;background:var(--red);display:none}
+  body.offline #link{display:block}
+
+  /* 1. StandBy: an analog clock and the month. */
+  #analog{height:calc(var(--u)*88);aspect-ratio:1}
+  #analog svg{width:100%;height:100%;display:block}
+  .month{width:calc(var(--u)*92)}
+  .month h2{margin:0 0 calc(var(--u)*3) calc(var(--u)*1);font-size:calc(var(--u)*7);font-weight:700;letter-spacing:.02em;color:var(--red);text-transform:uppercase}
+  .month table{width:100%;border-collapse:collapse;table-layout:fixed}
+  .month th{font-size:calc(var(--u)*5.4);font-weight:600;color:var(--dim);padding-bottom:calc(var(--u)*1.5)}
+  .month td{text-align:center;font-size:calc(var(--u)*6.6);font-weight:600;height:calc(var(--u)*10.6);font-variant-numeric:tabular-nums}
+  .month td.we{color:var(--dim)}
+  .month td.today span{display:inline-grid;place-items:center;width:calc(var(--u)*9.6);height:calc(var(--u)*9.6);border-radius:50%;background:var(--red);color:#fff}
+
+  /* 2. The time, big, with the date. */
+  .digital{flex-direction:column;gap:0}
+  #dtime{font-size:calc(var(--u)*58);font-weight:600;line-height:.9;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  #dtime b{font-weight:600;color:var(--dim);position:relative;top:-.06em;margin:0 .02em}
+  #ddate{font-size:calc(var(--u)*9);font-weight:700;margin-top:calc(var(--u)*4)}
+  #ddate .wd{color:var(--red)}
+  #ddate .md{color:var(--dim)}
+
+  /* 3. Today: the next meeting with a countdown, and what else is on. */
+  .agenda{justify-content:space-between}
+  .next{flex:0 0 calc(var(--u)*96)}
+  .label{font-size:calc(var(--u)*4.4);font-weight:700;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+  #ncount{font-size:calc(var(--u)*30);font-weight:700;line-height:1;margin:calc(var(--u)*2) 0;font-variant-numeric:tabular-nums}
+  #ncount.soon{color:var(--amber)}
+  #ntitle{font-size:calc(var(--u)*7);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #nmeta{font-size:calc(var(--u)*5);color:var(--dim);margin-top:calc(var(--u)*1.5)}
+  .list{flex:1;min-width:0;display:flex;flex-direction:column;gap:calc(var(--u)*2.6)}
+  .ev{display:flex;gap:calc(var(--u)*3);align-items:baseline;font-size:calc(var(--u)*5.4)}
+  .ev time{flex:0 0 calc(var(--u)*24);color:var(--dim);font-variant-numeric:tabular-nums}
+  .ev span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev.past{opacity:.35}
+  .ev.now span{color:var(--amber)}
+  #empty{font-size:calc(var(--u)*7);color:var(--dim)}
+
+  /* Held upright: ask to turn it. */
+  #turn{display:none;position:fixed;inset:0;background:var(--bg);place-items:center;text-align:center;color:var(--dim);font-size:18px;padding:24px}
+  @media (orientation:portrait){#turn{display:grid}}
+</style>
+</head>
+<body>
+<div id="pages">
+  <section class="page standby" data-name="standby">
+    <div id="analog"></div>
+    <div class="month" id="month"></div>
+  </section>
+  <section class="page digital" data-name="digital">
+    <div id="dtime"></div>
+    <div id="ddate"></div>
+  </section>
+  <section class="page agenda" data-name="agenda">
+    <div class="next">
+      <div class="label" id="nlabel">Next</div>
+      <div id="ncount">--</div>
+      <div id="ntitle"></div>
+      <div id="nmeta"></div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</div>
+<div id="dots"></div>
+<div id="link"></div>
+<div id="turn">Turn the phone on its side.</div>
+
+<script>
+'use strict'
+const params = new URLSearchParams(location.search)
+const LANG = params.get('lang') || navigator.language || 'en'
+const $ = (id) => document.getElementById(id)
+
+// ---- Pages: swipe between them; the one you left it on is remembered on this phone. ----
+const pages = $('pages')
+const sections = [...pages.children]
+$('dots').innerHTML = sections.map(() => '<i></i>').join('')
+let dotsTimer
+function showDots() {
+  $('dots').classList.add('on')
+  clearTimeout(dotsTimer)
+  dotsTimer = setTimeout(() => $('dots').classList.remove('on'), 2000)
+}
+function current() { return Math.round(pages.scrollLeft / Math.max(1, pages.clientWidth)) }
+function markDots() {
+  const i = current()
+  ;[...$('dots').children].forEach((d, n) => d.classList.toggle('on', n === i))
+  try { localStorage.setItem('tabby.page', sections[i]?.dataset.name ?? '') } catch {}
+}
+pages.addEventListener('scroll', () => { markDots(); showDots() }, { passive: true })
+document.addEventListener('click', showDots)
+function restorePage() {
+  let name = params.get('page')
+  try { name = name || localStorage.getItem('tabby.page') } catch {}
+  const i = Math.max(0, sections.findIndex((s) => s.dataset.name === name))
+  pages.scrollLeft = i * pages.clientWidth
+  markDots()
+}
+// Turning the phone changes the page width: stay on the same page.
+let lastPage = 0
+pages.addEventListener('scroll', () => { lastPage = current() }, { passive: true })
+addEventListener('resize', () => { pages.scrollLeft = lastPage * pages.clientWidth })
+
+// ---- Keep the screen on while this is open (Safari 16.4+; in a Home Screen web app, iOS 18.4+). ----
+let lock = null
+async function keepAwake() {
+  try { if (!lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null }) } } catch {}
+}
+document.addEventListener('visibilitychange', keepAwake)
+document.addEventListener('touchend', keepAwake, { passive: true })
+keepAwake()
+
+// ---- 1. The analog clock. ----
+;(function drawFace() {
+  const ns = 'http://www.w3.org/2000/svg'
+  let s = `<svg viewBox="-100 -100 200 200" xmlns="${ns}">`
+  for (let i = 0; i < 60; i++) {
+    const a = i * 6 * Math.PI / 180, hour = i % 5 === 0
+    const r1 = hour ? 86 : 88, r2 = 95
+    s += `<line x1="${(Math.sin(a) * r1).toFixed(2)}" y1="${(-Math.cos(a) * r1).toFixed(2)}" x2="${(Math.sin(a) * r2).toFixed(2)}" y2="${(-Math.cos(a) * r2).toFixed(2)}" stroke="${hour ? '#fff' : '#636366'}" stroke-width="${hour ? 2.4 : 1.4}" stroke-linecap="round"/>`
+  }
+  for (let h = 1; h <= 12; h++) {
+    const a = h * 30 * Math.PI / 180
+    s += `<text x="${(Math.sin(a) * 71).toFixed(2)}" y="${(-Math.cos(a) * 71 + 8).toFixed(2)}" text-anchor="middle" font-size="23" font-weight="600" fill="#fff" font-family="-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif">${h}</text>`
+  }
+  // Hour and minute hands: a thin stem from the centre, then the wide white bar, as on the iPhone's own clock.
+  s += `<g id="hh"><line x1="0" y1="0" x2="0" y2="-12" stroke="#fff" stroke-width="2.4"/><line x1="0" y1="-12" x2="0" y2="-48" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g>`
+  s += `<g id="mh"><line x1="0" y1="0" x2="0" y2="-12" stroke="#fff" stroke-width="2.4"/><line x1="0" y1="-12" x2="0" y2="-80" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g>`
+  s += `<g id="sh"><line x1="0" y1="16" x2="0" y2="-90" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round"/></g>`
+  s += `<circle r="4.6" fill="#ff9f0a"/><circle r="2" fill="#000"/></svg>`
+  $('analog').innerHTML = s
+})()
+const hh = $('hh'), mh = $('mh'), sh = $('sh')
+function tickAnalog() {
+  const d = new Date()
+  const sec = d.getSeconds() + d.getMilliseconds() / 1000
+  const min = d.getMinutes() + sec / 60
+  const hr = (d.getHours() % 12) + min / 60
+  hh.setAttribute('transform', `rotate(${hr * 30})`)
+  mh.setAttribute('transform', `rotate(${min * 6})`)
+  sh.setAttribute('transform', `rotate(${sec * 6})`)
+}
+
+// ---- The month. ----
+function firstDayOfWeek() {
+  try {
+    const loc = new Intl.Locale(LANG)
+    const info = loc.getWeekInfo?.() ?? loc.weekInfo
+    if (info?.firstDay) return info.firstDay % 7 // 1 = Monday ... 7 = Sunday, made 0 = Sunday
+  } catch {}
+  return 1
+}
+const FIRST = firstDayOfWeek()
+let monthDrawn = ''
+function drawMonth() {
+  const now = new Date()
+  const key = now.toDateString()
+  if (key === monthDrawn) return
+  monthDrawn = key
+  const y = now.getFullYear(), m = now.getMonth()
+  const name = now.toLocaleString(LANG, { month: 'long' })
+  const heads = []
+  for (let i = 0; i < 7; i++) {
+    const day = new Date(2023, 0, 1 + ((FIRST + i) % 7)) // 1 January 2023 was a Sunday
+    heads.push(day.toLocaleString(LANG, { weekday: 'narrow' }))
+  }
+  const lead = (new Date(y, m, 1).getDay() - FIRST + 7) % 7
+  const days = new Date(y, m + 1, 0).getDate()
+  let html = `<h2>${name}</h2><table><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr><tr>`
+  for (let i = 0; i < lead; i++) html += '<td></td>'
+  for (let d = 1; d <= days; d++) {
+    const col = (lead + d - 1) % 7
+    const wd = (FIRST + col) % 7
+    const cls = [wd === 0 || wd === 6 ? 'we' : '', d === now.getDate() ? 'today' : ''].filter(Boolean).join(' ')
+    html += `<td class="${cls}"><span>${d}</span></td>`
+    if (col === 6 && d < days) html += '</tr><tr>'
+  }
+  html += '</tr></table>'
+  $('month').innerHTML = html
+}
+
+// ---- 2. The time, big. ----
+const hour12 = new Intl.DateTimeFormat(LANG, { hour: 'numeric' }).resolvedOptions().hour12
+function tickDigital() {
+  const d = new Date()
+  let h = d.getHours()
+  if (hour12) h = h % 12 || 12
+  const time = `${hour12 ? h : String(h).padStart(2, '0')}<b>:</b>${String(d.getMinutes()).padStart(2, '0')}`
+  if ($('dtime').innerHTML !== time) $('dtime').innerHTML = time
+  const date = `<span class="wd">${d.toLocaleString(LANG, { weekday: 'long' })}</span> <span class="md">${d.toLocaleString(LANG, { day: 'numeric', month: 'long' })}</span>`
+  if ($('ddate').innerHTML !== date) $('ddate').innerHTML = date
+}
+
+// ---- 3. Today's agenda, from the Mac's calendar.json. ----
+let calendar = null
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const hm = (t) => new Date(t).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })
+function countdown(ms) {
+  const m = Math.max(0, Math.round(ms / 60000))
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+}
+function paintAgenda() {
+  const now = Date.now()
+  // A file the Mac has not refreshed for 12 hours is old news.
+  const fresh = calendar && now - (calendar.at ?? 0) < 12 * 3600 * 1000
+  const events = (fresh ? calendar.events ?? [] : []).filter((e) => !e.allDay)
+    .map((e) => ({ ...e, s: Date.parse(e.start), e: Date.parse(e.end) }))
+    .filter((e) => new Date(e.s).toDateString() === new Date(now).toDateString())
+    .sort((a, b) => a.s - b.s)
+  const live = events.find((e) => e.s <= now && now < e.e)
+  const next = events.find((e) => e.s > now)
+  const shown = live ?? next
+  if (!fresh) {
+    $('nlabel').textContent = 'Calendar'
+    $('ncount').textContent = '--'
+    $('ncount').className = ''
+    $('ntitle').textContent = 'No calendar from the Mac'
+    $('nmeta').textContent = ''
+  } else if (!shown) {
+    $('nlabel').textContent = 'Next'
+    $('ncount').textContent = 'Free'
+    $('ncount').className = ''
+    $('ntitle').textContent = 'No more meetings today'
+    $('nmeta').textContent = ''
+  } else {
+    $('nlabel').textContent = live ? 'Now · ends in' : 'Next · starts in'
+    $('ncount').textContent = countdown(live ? live.e - now : shown.s - now)
+    $('ncount').className = live || shown.s - now <= 10 * 60000 ? 'soon' : ''
+    $('ntitle').textContent = shown.title || 'Meeting'
+    $('nmeta').textContent = [`${hm(shown.s)} – ${hm(shown.e)}`, shown.people ? `${shown.people} people` : '', shown.video ? 'video' : ''].filter(Boolean).join(' · ')
+  }
+  $('list').innerHTML = events.length
+    ? events.slice(-7).map((e) => `<div class="ev ${e.e <= now ? 'past' : ''} ${e === live ? 'now' : ''}"><time>${hm(e.s)}</time><span>${esc(e.title || 'Meeting')}</span></div>`).join('')
+    : `<div id="empty">${fresh ? 'Nothing on today' : ''}</div>`
+}
+
+// ---- The stream from the Mac. ----
+let lastSeen = Date.now()
+function connect() {
+  const k = params.get('k')
+  const stream = new EventSource('/stream' + (k ? `?k=${encodeURIComponent(k)}` : ''))
+  stream.addEventListener('hello', () => { lastSeen = Date.now() })
+  stream.addEventListener('calendar', (e) => { lastSeen = Date.now(); calendar = JSON.parse(e.data); paintAgenda() })
+  stream.addEventListener('ping', () => { lastSeen = Date.now() })
+  stream.onopen = () => { lastSeen = Date.now() }
+}
+connect()
+// Pings come every 15 seconds; with none for 40, say so with the red dot. EventSource reconnects by itself.
+setInterval(() => document.body.classList.toggle('offline', Date.now() - lastSeen > 40000), 5000)
+
+// ---- Run. ----
+function frame() { tickAnalog(); requestAnimationFrame(frame) }
+requestAnimationFrame(frame)
+function everySecond() { tickDigital(); drawMonth() }
+everySecond()
+setInterval(everySecond, 1000)
+setInterval(paintAgenda, 15000)
+paintAgenda()
+restorePage()
+</script>
+</body>
+</html>

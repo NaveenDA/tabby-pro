@@ -108,6 +108,20 @@ Without them there is no dial, and nothing else changes. The numbers are drawn b
 
 **Weather.** `config.local.json` takes `"weather": { "lat": 51.5, "lon": -0.12, "name": "London", "auto": true }`. With `auto` the feed finds the city from this Mac's network address on every pull (every 20 minutes), so the tile follows you, and the configured place is the fallback. Weather.app has no API, so this stands in for it. The readings come from Open-Meteo.
 
+## On an iPhone (early)
+
+An iPhone held sideways can be a Tabby Pro screen too, like StandBy. For now it has three screens you swipe between: an analog clock with the month, the time in big digits with the date, and today's meetings with a countdown to the next one (from the same `calendar.json` as the calendar view). The Claude Code board comes next.
+
+```bash
+node phone/server.cjs     # or: npm run phone
+```
+
+It prints an address for each of this Mac's network names. Open one in Safari on the phone (same network), then Share > Add to Home Screen and open it from there for a full screen. The page keeps the screen on while it is open, so leave the phone on a charger.
+
+The page is open to the network, so the address carries a pairing key (`?k=...`), made on first run in `~/.config/tabby-pro/phone-key`. Delete that file to make a new key; every phone then needs the new address. This Mac itself needs no key (`http://127.0.0.1:47324/`). `PHONE_PORT` changes the port (47324). The month and the dates follow the phone's language; `&lang=en` in the address overrides it.
+
+Over USB with no network is planned, through a small app installed from Xcode.
+
 ## How it works
 
 1. `lcd.cjs` opens `lcd.html` in a headless browser at the work map server's own address. That way the page can use the server's live stream and its `map.js` drawing code, and the work map plugin itself is not changed.
@@ -137,6 +151,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `lcd.html`: the page, 1920 x 462
 - `statusline.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
 - `tabby-pro`: the command line (`refresh`, `status`)
+- `phone/`: the iPhone page (`index.html`) and the server that streams its data (`server.cjs`)
 - `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
 - `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
 - `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
