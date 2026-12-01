@@ -87,8 +87,23 @@ function startPhoneServer({ feed, workMapUrl, assetDir, root, log = console.log,
   };
   feed.listeners.add(listener);
   feed.phoneCount = () => clients.size; // for GET /phones in lcd.cjs
+  // The version of the pages: when phone/index.html or lcd.html changes, the open pages see it on the next ping and reload. A Home
+  // Screen web app is never reloaded by iOS on its own, so without this it would keep the old page until you closed it by hand.
+  const version = () => {
+    let v = '';
+    for (const file of [path.join(here, 'index.html'), path.join(root, 'lcd.html')]) {
+      try {
+        const s = fs.statSync(file);
+        v += `${s.mtimeMs}:${s.size};`;
+      } catch {
+        // Gone for a moment while it is being saved.
+      }
+    }
+    return v;
+  };
   const ping = setInterval(() => {
-    for (const res of clients) send(res, 'ping', Date.now());
+    const v = version();
+    for (const res of clients) send(res, 'ping', { at: Date.now(), version: v });
   }, 15000);
 
   const server = http.createServer((req, res) => {
@@ -126,7 +141,7 @@ function startPhoneServer({ feed, workMapUrl, assetDir, root, log = console.log,
     if (url.pathname === '/feed') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write('retry: 3000\n\n');
-      send(res, 'hello', { at: Date.now() });
+      send(res, 'hello', { at: Date.now(), version: version() });
       for (const [fn, data] of feed.snapshot()) send(res, 'call', { fn, data });
       clients.add(res);
       req.on('close', () => clients.delete(res));

@@ -379,11 +379,21 @@ hud.addEventListener('load', () => {
   }, 300)
 })
 let lastSeen = Date.now()
+// The Mac says which version of the pages it serves. When that changes (Tabby Pro was updated), load the new page: a Home Screen
+// web app is never reloaded by iOS on its own.
+let version = null
+function checkVersion(e) {
+  let v
+  try { v = JSON.parse(e.data)?.version } catch { return }
+  if (!v) return
+  if (version === null) version = v
+  else if (v !== version) location.reload()
+}
 function connect() {
   const k = params.get('k')
   const stream = new EventSource('/feed' + (k ? `?k=${encodeURIComponent(k)}` : ''))
-  stream.addEventListener('hello', () => { lastSeen = Date.now() })
-  stream.addEventListener('ping', () => { lastSeen = Date.now() })
+  stream.addEventListener('hello', (e) => { lastSeen = Date.now(); checkVersion(e) })
+  stream.addEventListener('ping', (e) => { lastSeen = Date.now(); checkVersion(e) })
   stream.addEventListener('call', (e) => {
     lastSeen = Date.now()
     const { fn, data } = JSON.parse(e.data)
