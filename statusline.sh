@@ -10,8 +10,11 @@
 #      Fire and forget: if the feed is not running the post fails at once and nothing is shown.
 #      Nothing leaves this machine.
 #   2. Prints one short line for the terminal: model, context used, cost.
+#      Or, given another status line command after it, hands that command the same JSON and prints its line instead, so
+#      Tabby Pro can sit in front of a status line you already use:
+#        "command": "/full/path/to/tabby-pro/statusline.sh /path/to/your/other-statusline.sh"
 #
-# To remove: delete the "statusLine" entry from ~/.claude/settings.json.
+# To remove: delete the "statusLine" entry from ~/.claude/settings.json (or put the other command back on its own).
 
 input=$(cat)
 port="${DISPLAY_STATUS_PORT:-47323}"
@@ -21,7 +24,11 @@ port="${DISPLAY_STATUS_PORT:-47323}"
   -H 'content-type: application/json' --data-binary @- \
   "http://127.0.0.1:${port}/status" >/dev/null 2>&1 &)
 
-# 2. The terminal line.
+# 2. The terminal line: the other status line's, if one was given.
+if [ $# -gt 0 ]; then
+  printf '%s' "$input" | "$@"
+  exit $?
+fi
 printf '%s' "$input" | jq -r '
   [ (.model.display_name // "Claude"),
     ("ctx " + ((.context_window.used_percentage // 0) | floor | tostring) + "%"),

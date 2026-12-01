@@ -49,7 +49,7 @@ Then add the status line, so each session reports its cost, context and usage. I
 }
 ```
 
-The script posts each session's data to this machine only (port 47323) and prints a short line in the terminal. To remove it, delete that one entry.
+The script posts each session's data to this machine only (port 47323) and prints a short line in the terminal. Already using another status line? Put its command after the script's, and its line is shown instead of Tabby Pro's: `"command": "/full/path/to/tabby-pro/statusline.sh /path/to/other-statusline.sh"`. To remove it, delete that one entry (or put the other command back on its own).
 
 Then add the work map hook, so the map can follow each session's tool calls, questions and answers. In the `hooks` of the same file, add this command to each of these events, next to any hooks already there:
 
