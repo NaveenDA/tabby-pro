@@ -12,7 +12,7 @@ It answers one question at a glance: **what is Claude Code doing, and does any s
 
 - The **left** side is for the agent: the session in focus, its state, what it is doing right now, its last actions, and its cost and running time.
 - The **right** side is for you: how many sessions wait on you, the context window, your 5 hour and 7 day usage, and every session with a coloured state.
-- The **middle** is the live work map of tool calls, drawn bigger, with a radar sweep that turns while a session is working. The map comes from `work-map-live`, a local copy of [lot-map](https://github.com/alexeyw/lot-map) (MIT) with a small server added.
+- The **middle** is the live work map of tool calls, drawn bigger, with a radar sweep that turns while a session is working. The map is drawn by [lot-map](https://github.com/alexeyw/lot-map)'s own code (MIT), served by Tabby Pro's work map server (`workmap/`).
 
 | Dot | Meaning |
 | --- | --- |
@@ -30,7 +30,7 @@ It switches by itself. A session waiting on you takes the screen. Sessions that 
 - A Thermalright Trofeo Vision 9.16 LCD (1920 x 462 over USB-C). It is not a monitor, so it needs no video port.
 - [trcc-linux](https://pypi.org/project/trcc-linux/) (`pipx install trcc-linux`, plus `brew install p7zip ffmpeg` on a Mac). It talks to the screen.
 - Node 22 or later.
-- The work map server running, which you start with `/lot` in a Claude Code session (the `work-map-live` plugin, port 47321).
+- The `work-map.sh` hook in your Claude Code settings (below). The feed starts the work map server itself (`workmap/server.cjs`, port 47321, this Mac only).
 
 ## Set up
 
@@ -50,6 +50,24 @@ Then add the status line, so each session reports its cost, context and usage. I
 ```
 
 The script posts each session's data to this machine only (port 47323) and prints a short line in the terminal. To remove it, delete that one entry.
+
+Then add the work map hook, so the map can follow each session's tool calls, questions and answers. In the `hooks` of the same file, add this command to each of these events, next to any hooks already there:
+
+```json
+"hooks": {
+  "SessionStart":       [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "UserPromptSubmit":   [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "PreToolUse":         [{ "matcher": "*", "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "PostToolUse":        [{ "matcher": "*", "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "PostToolUseFailure": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "Notification":       [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "Stop":               [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "SubagentStop":       [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "PreCompact":         [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }]
+}
+```
+
+The hook posts the event to the work map server on this Mac in the background and ends at once, so Claude never waits for it, and it prints nothing, so it never decides anything. The server keeps only a short name of each call, made by lot-map's own rules: the last two parts of a file's path, a web host, the description Claude wrote for a command. Never a command line, a file's text or a prompt. To remove it, delete those entries.
 
 ## Run
 
@@ -86,7 +104,7 @@ Options (environment variables):
 
 Most of the time the screen shows the board. Every minute it fades to one extra view for ten seconds and fades back, taking them in turn, so each comes round every three minutes. A question waiting on you always wins: an extra view never covers one, and it fades out if one arrives.
 
-With no Claude Code session running, the board has nothing to show, so the screen rests on the CPU and memory dial instead (the flip clock if the dial's artwork is missing). The other views still take their turns over it, and the board comes back the moment a session starts. The empty board's "Type /lot" message appears only with both the dial and the flip clock turned off.
+With no Claude Code session running, the board has nothing to show, so the screen rests on the CPU and memory dial instead (the flip clock if the dial's artwork is missing). The other views still take their turns over it, and the board comes back the moment a session starts. The empty board's waiting message appears only with both the dial and the flip clock turned off.
 
 - **Flip clock:** hours, minutes and seconds on split-flap tiles, with the date.
 - **Review queue:** how many pull requests wait for your review (amber when above zero), and your own open ones as a ring like the sprint dial. Each spoke is one pull request, as long as it has been open (square root of the days, so a very old one does not squash the rest), oldest first from the top. The mark at its tip is the stage: filled is ready to merge (approved), a ring is waiting for review, half filled is changes requested, a dashed ring is a draft, and a red badge means failing checks. Beside the ring, a row of marks per repository. Colour is the repository: name up to a few in `config.local.json` as `"prRepos": { "my-backend": { "label": "BACKEND", "colour": "#a98bff" } }`, or the two with the most open get violet and pink; the rest are grey. Never titles. Needs `gh` logged in and your organisation in `config.local.json`: `{ "prOwner": "your-org" }`. That file stays out of git. Without it this view is skipped.
@@ -134,9 +152,10 @@ Over USB with no network is planned, through a small app installed from Xcode.
 
 ## How it works
 
-1. `lcd.cjs` opens `lcd.html` in a headless browser at the work map server's own address. That way the page can use the server's live stream and its `map.js` drawing code, and the work map plugin itself is not changed.
-2. About 12 times a second it takes a picture of the page and sends it to the screen through the local trcc API.
-3. `statusline.sh` runs inside every Claude Code session. It posts that session's data (cost, context, limits, cache, pull request) to a small receiver in `lcd.cjs`, which hands it to the page.
+1. `work-map.sh` posts each Claude Code hook event to the work map server (`workmap/server.cjs`), which keeps a board per session in lot-map's shape and streams it. Its `map.js` is lot-map's drawing code, copied into `workmap/vendor/` by `node workmap/vendor.mjs` (run it again to take a newer lot-map).
+2. `lcd.cjs` opens `lcd.html` in a headless browser at the work map server's own address, so the page can use the server's live stream and its `map.js`.
+3. About 12 times a second it takes a picture of the page and sends it to the screen through the local trcc API.
+4. `statusline.sh` runs inside every Claude Code session. It posts that session's data (cost, context, limits, cache, pull request) to a small receiver in `lcd.cjs`, which hands it to the page.
 
 Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so about 12 a second. The screen shows plain pictures, so there is no touch and nothing to click.
 
@@ -150,7 +169,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 
 ## Limits
 
-- A session counts as "your turn" only when the work map records a question (the question tool). Native permission prompts are not recorded by the plugin, so a session stuck on one looks like it is working.
+- A session counts as "your turn" when Claude asks a question (the question tool) or waits for a permission, which the work map learns from the Notification hook.
 - The 5 hour usage value only appears once your account reports a five hour window. Each bar keeps its last known value.
 - Cost is an estimate at list price, as Claude Code reports it.
 - Tested on a Mac only.
@@ -159,7 +178,8 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 
 - `lcd.cjs`: the feed that draws the page and sends pictures to the screen
 - `lcd.html`: the page, 1920 x 462
-- `statusline.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
+- `statusline.sh`, `work-map.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
+- `workmap/`: the work map server (`server.cjs`) and lot-map's drawing code (`vendor/`, made by `vendor.mjs`)
 - `tabby-pro`: the command line (`refresh`, `status`)
 - `phone/`: the iPhone page (`index.html`, its icon) and its server (`server.cjs`, started by `lcd.cjs`)
 - `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)

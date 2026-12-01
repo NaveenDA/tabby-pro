@@ -2,3 +2,7 @@ The running cat in assets/runner/ (cat_0.png to cat_4.png) comes from RunCat365,
 https://github.com/runcat-dev/RunCat365 (RunCat365/resources/runners/cat), used under the
 Apache License 2.0. The licence text is in assets/runner/LICENSE-RunCat365.txt.
 The frames are used unchanged.
+
+The work map drawing code in workmap/vendor/ comes from lot-map, https://github.com/alexeyw/lot-map,
+Copyright (c) 2026 Aleksei Volodin, used under the MIT License (workmap/vendor/LICENSE). It is lot-map's
+hooks/*.ts with the types stripped by workmap/vendor.mjs, otherwise unchanged.

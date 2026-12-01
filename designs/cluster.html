@@ -83,7 +83,7 @@ function draw(now) {
     g += text(x, 430, WORD[st.kind], 11, c, 'letter-spacing="2"')
   })
   g += text(1880, 34, clockText(now), 22, '#56627a', 'text-anchor="end" letter-spacing="4"')
-  if (!focus) g += text(960, 230, 'Waiting for a Claude Code session. Type /lot in one.', 26, '#5b6f94', 'text-anchor="middle"')
+  if (!focus) g += text(960, 230, 'Waiting for a Claude Code session.', 26, '#5b6f94', 'text-anchor="middle"')
   document.getElementById('v').innerHTML = g
 }
 start(draw, 100)

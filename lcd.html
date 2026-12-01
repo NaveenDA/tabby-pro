@@ -344,7 +344,7 @@
     <div id="petbubble"></div>
     <div id="petflip"><div id="petimg"></div></div>
   </div>
-  <div id="empty">Waiting for a Claude Code session. Type /lot in one.</div>
+  <div id="empty">Waiting for a Claude Code session.</div>
 
   <div class="panel" id="left">
     <div id="title"></div>
@@ -859,7 +859,7 @@ window.setLocked = on => {
 }
 // With no Claude Code session, the board has nothing to show, so the screen rests on a home view instead: the dial (clock,
 // weather, meeting, reviews, sprint), or the flip clock without the dial's artwork. The other views still take their turns over
-// it, and the board comes back the moment a session starts. The empty board's "Type /lot" shows only with both turned off.
+// it, and the board comes back the moment a session starts. The empty board's waiting message shows only with both turned off.
 const idle = () => document.body.classList.contains('none')
 function home() {
   if (!idle()) return null

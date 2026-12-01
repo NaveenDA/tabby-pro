@@ -89,7 +89,7 @@ function draw(now) {
     if (l.pct !== null) g += `<rect x="${x + 28}" y="437" width="${Math.max(3, l.pct * 0.7)}" height="7" rx="3.5" fill="${level(l.pct)}"/>`
     g += text(x + 106, 446, l.pct === null ? '--' : `${l.pct}%`, 14, '#c9d3e8')
   })
-  if (list.length === 0) g += text(960, 240, 'Waiting for a Claude Code session. Type /lot in one.', 26, '#5b6f94', 'text-anchor="middle"')
+  if (list.length === 0) g += text(960, 240, 'Waiting for a Claude Code session.', 26, '#5b6f94', 'text-anchor="middle"')
   document.getElementById('v').innerHTML = g
 }
 start(draw, 100)

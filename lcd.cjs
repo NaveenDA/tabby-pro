@@ -11,7 +11,7 @@
  *   node lcd.cjs --preview    write one picture to the temp folder and exit
  *   node lcd.cjs --no-screen  no bar screen: only feed the phone page (phone/), with no browser and no trcc
  *
- * Needs: the work map server running (type /lot in a Claude Code session), and for the
+ * Needs: the work map server (workmap/server.cjs, started here when it is down; fed by the work-map.sh hook), and for the
  * screen, trcc with its API (this script starts it on API_PORT if it is not running).
  *
  * Environment (all optional):
@@ -147,8 +147,8 @@ async function apiIsUp() {
 }
 
 /**
- * The page and its map script come from the work map server (port 47321). If nobody has started it (normally `/lot` does), start it
- * here, so the screen never loads an empty page. It is left running on its own: Claude Code sessions use it too.
+ * The page and its map script come from the work map server (port 47321, workmap/server.cjs, fed by the work-map.sh hook). If it
+ * is not running, start it here, so the screen never loads an empty page. It is left running on its own: the hooks post to it.
  * The script's place can be set with workMapServer in config.local.json or WORK_MAP_SERVER.
  */
 async function ensureWorkMap() {
@@ -160,8 +160,7 @@ async function ensureWorkMap() {
     }
   };
   if (await up()) return;
-  const script = process.env.WORK_MAP_SERVER ?? config.workMapServer
-    ?? path.join(__dirname, '..', 'claude', 'plugins', 'work-map-live', 'server', 'server.mjs');
+  const script = process.env.WORK_MAP_SERVER ?? config.workMapServer ?? path.join(__dirname, 'workmap', 'server.cjs');
   log(`starting the work map server: ${script}`);
   const logFile = require('node:fs').openSync(path.join(os.homedir(), 'Library', 'Logs', 'tabby-pro-map.log'), 'a');
   spawn(process.execPath, [script], { detached: true, stdio: ['ignore', logFile, logFile] }).unref();

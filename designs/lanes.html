@@ -92,7 +92,7 @@ function draw(now) {
     g += text(1712, y + 52, note, 15, st.kind === 'ask' ? COLOUR.ask : '#8fa3c7')
   })
 
-  if (list.length === 0) g += text(960, 240, 'Waiting for a Claude Code session. Type /lot in one.', 26, '#5b6f94', 'text-anchor="middle"')
+  if (list.length === 0) g += text(960, 240, 'Waiting for a Claude Code session.', 26, '#5b6f94', 'text-anchor="middle"')
   document.getElementById('v').innerHTML = g
 }
 start(draw, 100)
