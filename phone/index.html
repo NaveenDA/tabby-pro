@@ -9,6 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="Tabby Pro">
 <meta name="theme-color" content="#000000">
 <title>Tabby Pro</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
 <!--
   Tabby Pro on an iPhone, held sideways like StandBy. Served by phone/server.cjs, which streams the data (/stream).
   Swipe left and right between the screens. The clock and the month need nothing from the Mac; the agenda reads the calendar.
@@ -75,6 +77,11 @@
   .ev.now span{color:var(--amber)}
   #empty{font-size:calc(var(--u)*7);color:var(--dim)}
 
+  /* Until the screen is kept on, a quiet line asks for one tap (iOS only grants it after a touch). */
+  #awake{position:fixed;left:50%;top:max(calc(var(--u)*3),env(safe-area-inset-top));transform:translateX(-50%);font-size:calc(var(--u)*3.6);
+    color:var(--dim);letter-spacing:.06em;display:none}
+  body.sleepy #awake{display:block}
+
   /* Held upright: ask to turn it. */
   #turn{display:none;position:fixed;inset:0;background:var(--bg);place-items:center;text-align:center;color:var(--dim);font-size:18px;padding:24px}
   @media (orientation:portrait){#turn{display:grid}}
@@ -102,6 +109,7 @@
 </div>
 <div id="dots"></div>
 <div id="link"></div>
+<div id="awake">Tap once to keep the screen on</div>
 <div id="turn">Turn the phone on its side.</div>
 
 <script>
@@ -141,12 +149,25 @@ pages.addEventListener('scroll', () => { lastPage = current() }, { passive: true
 addEventListener('resize', () => { pages.scrollLeft = lastPage * pages.clientWidth })
 
 // ---- Keep the screen on while this is open (Safari 16.4+; in a Home Screen web app, iOS 18.4+). ----
+// iOS may refuse the request until the page has been touched, and drops the lock whenever the page is hidden, so ask again on
+// every touch and every return, and show a quiet hint while there is none. Low Power Mode refuses it outright.
 let lock = null
+const noWakeLock = !('wakeLock' in navigator)
+function markAwake() {
+  document.body.classList.toggle('sleepy', !lock)
+  if (noWakeLock) $('awake').textContent = 'This iOS cannot keep the screen on: set Auto-Lock to Never'
+}
 async function keepAwake() {
-  try { if (!lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null }) } } catch {}
+  if (noWakeLock || lock || document.visibilityState !== 'visible') return markAwake()
+  try {
+    lock = await navigator.wakeLock.request('screen')
+    lock.addEventListener('release', () => { lock = null; markAwake() })
+  } catch {}
+  markAwake()
 }
 document.addEventListener('visibilitychange', keepAwake)
 document.addEventListener('touchend', keepAwake, { passive: true })
+document.addEventListener('click', keepAwake)
 keepAwake()
 
 // ---- 1. The analog clock. ----

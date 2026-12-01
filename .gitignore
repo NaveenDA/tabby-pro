@@ -5,3 +5,4 @@ node_modules/
 !docs/*.png
 .DS_Store
 config.local.json
+!phone/*.png

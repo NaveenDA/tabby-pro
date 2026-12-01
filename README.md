@@ -116,7 +116,9 @@ An iPhone held sideways can be a Tabby Pro screen too, like StandBy. For now it 
 node phone/server.cjs     # or: npm run phone
 ```
 
-It prints an address for each of this Mac's network names. Open one in Safari on the phone (same network), then Share > Add to Home Screen and open it from there for a full screen. The page keeps the screen on while it is open, so leave the phone on a charger.
+It prints an address for each of this Mac's network names. Open one in Safari on the phone (same network). A Safari tab cannot go full screen, so add it as an app: Share > Add to Home Screen, keep "Open as Web App" on, then open Tabby Pro from the Home Screen. It opens sideways with no Safari bars and no status bar.
+
+The page asks iOS to keep the screen on, which iOS grants only after a touch: while it has not, a quiet line at the top says "Tap once to keep the screen on". Low Power Mode refuses it, and so do Home Screen apps before iOS 18.4; then set Settings > Display & Brightness > Auto-Lock to Never. Leave the phone on a charger.
 
 The page is open to the network, so the address carries a pairing key (`?k=...`), made on first run in `~/.config/tabby-pro/phone-key`. Delete that file to make a new key; every phone then needs the new address. This Mac itself needs no key (`http://127.0.0.1:47324/`). `PHONE_PORT` changes the port (47324). The month and the dates follow the phone's language; `&lang=en` in the address overrides it.
 

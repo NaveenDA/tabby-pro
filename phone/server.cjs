@@ -19,6 +19,7 @@ const PORT = Number(process.env.PHONE_PORT ?? 47324);
 const CALENDAR_FILE = process.env.CALENDAR_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'calendar.json');
 const KEY_FILE = process.env.PHONE_KEY_FILE ?? path.join(os.homedir(), '.config', 'tabby-pro', 'phone-key');
 const PAGE = path.join(__dirname, 'index.html');
+const ICON = path.join(__dirname, 'icon.png');
 
 let config = {};
 try {
@@ -99,6 +100,23 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://phone');
   if (req.method !== 'GET') {
     res.writeHead(405).end();
+    return;
+  }
+  // The icon and the web app manifest hold nothing private, and iOS fetches them on its own when the page is added to the
+  // Home Screen, so they need no key. The manifest has no start_url: the Home Screen keeps the address it was added from, key and all.
+  if (url.pathname === '/icon.png') {
+    fs.readFile(ICON, (error, body) => {
+      if (error) res.writeHead(404).end();
+      else res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400' }).end(body);
+    });
+    return;
+  }
+  if (url.pathname === '/manifest.webmanifest') {
+    res.writeHead(200, { 'content-type': 'application/manifest+json' });
+    res.end(JSON.stringify({
+      name: 'Tabby Pro', short_name: 'Tabby Pro', display: 'standalone', orientation: 'landscape',
+      background_color: '#000000', theme_color: '#000000', icons: [{ src: '/icon.png', sizes: '180x180', type: 'image/png' }],
+    }));
     return;
   }
   if (!allowed(req, url)) {
