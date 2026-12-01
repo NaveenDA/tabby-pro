@@ -138,7 +138,7 @@ An iPhone held sideways can be a Tabby Pro screen too, like StandBy. Swipe left 
 
 It switches by itself: while a session works or waits for you it stays on the board, and a question brings up the sessions waiting for you at once. With nothing working or waiting for two minutes it goes back to the clock, and work brings the board back. After a swipe of yours it leaves the screen alone for three minutes (a new question still wins).
 
-The phone page is served by the feed, so it runs whenever `node lcd.cjs` does. Without the bar screen:
+The phone page is served by the feed, so it runs whenever `node lcd.cjs` does, and the menu bar app keeps it running with no bar screen plugged in. By hand, without the bar screen:
 
 ```bash
 node lcd.cjs --no-screen   # or: npm run phone. No browser, no trcc, and no npm install needed.
@@ -161,7 +161,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 
 ## Day to day
 
-- **Menu bar app (`menubar/build.sh`, installs `/Applications/Tabby Pro.app`):** a still screen-cat icon. It watches for the screen on USB: with none plugged in it stops the feed and the driver, so nothing is drawn, sent or retried, and starts them again when the screen comes back (unless you stopped them yourself). **Quit and stop the screen** (⌘Q) ends everything; **Quit, keep the screen showing** appears only while a screen is plugged in and running. Start, stop and restart the screen, **Refresh data now**, choose what the screen shows (including "only this one" and **Session titles and file names**, which blurs the words that could name a customer), open at login.
+- **Menu bar app (`menubar/build.sh`, installs `/Applications/Tabby Pro.app`):** a still screen-cat icon. It runs the feed in the mode that fits: with the bar screen plugged in, `node lcd.cjs` (the screen and the phone page); with none, `node lcd.cjs --no-screen` (the phone page alone, with the driver stopped, so nothing is drawn, sent or retried), and back when the screen returns. The menu says whether the screen runs and how many phones have the page open. **Pair a phone…** shows the page's address as a QR code for the phone's camera. **Phone page** turns it off, and then the feed stops with the screen as it used to. **Quit and stop Tabby Pro** (⌘Q) ends everything; **Quit, keep Tabby Pro running** appears while it runs. Start, stop and restart, **Refresh data now**, choose what the screen shows (including "only this one" and **Session titles and file names**, which blurs the words that could name a customer), open at login. After **Stop** nothing starts again by itself.
 - **`tabby-pro refresh`:** the same as Refresh data now, from a terminal. `tabby-pro status` says whether the feed is running.
 - **Hooks (in `~/.claude/settings.json`):** `statusline.sh` (live data), `auto-title.sh` (UserPromptSubmit: names a session from its first words, then a short Haiku title after your third prompt, never touching a name you set), `session-end.sh` (SessionEnd: a closed session leaves the board at once).
 - **Caches in `~/.cache/tabby-pro/`:** `sprint.json` (the Notion sprint; written by the feed with a Notion token, or by hand), `github.json` (the latest pull request counts and when they were fetched), `calendar.json`, and `sprint-history.jsonl` (one line each time your closed count changes, the start of a closed-per-day graph).

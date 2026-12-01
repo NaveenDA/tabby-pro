@@ -86,6 +86,7 @@ function startPhoneServer({ feed, workMapUrl, assetDir, root, log = console.log,
     for (const res of clients) send(res, 'call', { fn, data });
   };
   feed.listeners.add(listener);
+  feed.phoneCount = () => clients.size; // for GET /phones in lcd.cjs
   const ping = setInterval(() => {
     for (const res of clients) send(res, 'ping', Date.now());
   }, 15000);
@@ -167,6 +168,7 @@ function startPhoneServer({ feed, workMapUrl, assetDir, root, log = console.log,
   server.on('close', () => {
     clearInterval(ping);
     feed.listeners.delete(listener);
+    feed.phoneCount = null;
   });
   server.listen(port, '0.0.0.0', () => {
     const addresses = Object.values(os.networkInterfaces())

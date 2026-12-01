@@ -714,6 +714,11 @@ function pickStatus(json) {
 function startStatusReceiver(feed) {
   const server = http.createServer((req, res) => {
     // GET /sessions: which sessions have posted status lately, and how many seconds ago (to see what is really open).
+    // GET /phones: whether the phone page is on and how many phones have it open (for the menu bar app).
+    if (req.method === 'GET' && req.url === '/phones') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ on: !!feed.phoneCount, phones: feed.phoneCount?.() ?? 0 }));
+      return;
+    }
     if (req.method === 'GET' && req.url === '/sessions') {
       const rows = [...lastPost].map(([id, at]) => ({ id, ageSec: Math.round((Date.now() - at) / 1000) }));
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(rows));
