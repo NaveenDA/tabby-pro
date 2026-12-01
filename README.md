@@ -56,6 +56,7 @@ The script posts each session's data to this machine only (port 47323) and print
 ```bash
 node lcd.cjs              # keep the screen up to date
 node lcd.cjs --preview    # write a few pictures to the temp folder and exit
+node lcd.cjs --no-screen  # no bar screen: only the phone page (see On an iPhone)
 ```
 
 It starts the local trcc API on port 8765 if that is not running, and sends about 12 pictures a second.
@@ -108,19 +109,26 @@ Without them there is no dial, and nothing else changes. The numbers are drawn b
 
 **Weather.** `config.local.json` takes `"weather": { "lat": 51.5, "lon": -0.12, "name": "London", "auto": true }`. With `auto` the feed finds the city from this Mac's network address on every pull (every 20 minutes), so the tile follows you, and the configured place is the fallback. Weather.app has no API, so this stands in for it. The readings come from Open-Meteo.
 
-## On an iPhone (early)
+## On an iPhone
 
-An iPhone held sideways can be a Tabby Pro screen too, like StandBy. For now it has three screens you swipe between: an analog clock with the month, the time in big digits with the date, and today's meetings with a countdown to the next one (from the same `calendar.json` as the calendar view). The Claude Code board comes next.
+An iPhone held sideways can be a Tabby Pro screen too, like StandBy. Swipe left and right between its screens:
+
+- **Clock:** an analog clock with the month, the time in big digits with the date, and today's meetings with a countdown to the next one.
+- **Claude:** the same board as the bar screen, a part at a time: the session in focus with the work map, then the sessions waiting for you with your usage. The review queue and the sprint follow, two screens each, when they are set up.
+
+It switches by itself: while a session works or waits for you it stays on the board, and a question brings up the sessions waiting for you at once. With nothing working or waiting for two minutes it goes back to the clock, and work brings the board back. After a swipe of yours it leaves the screen alone for three minutes (a new question still wins).
+
+The phone page is served by the feed, so it runs whenever `node lcd.cjs` does. Without the bar screen:
 
 ```bash
-node phone/server.cjs     # or: npm run phone
+node lcd.cjs --no-screen   # or: npm run phone. No browser, no trcc, and no npm install needed.
 ```
 
 It prints an address for each of this Mac's network names. Open one in Safari on the phone (same network). A Safari tab cannot go full screen, so add it as an app: Share > Add to Home Screen, keep "Open as Web App" on, then open Tabby Pro from the Home Screen. It opens sideways with no Safari bars and no status bar.
 
 The page asks iOS to keep the screen on, which iOS grants only after a touch: while it has not, a quiet line at the top says "Tap once to keep the screen on". Low Power Mode refuses it, and so do Home Screen apps before iOS 18.4; then set Settings > Display & Brightness > Auto-Lock to Never. Leave the phone on a charger.
 
-The page is open to the network, so the address carries a pairing key (`?k=...`), made on first run in `~/.config/tabby-pro/phone-key`. Delete that file to make a new key; every phone then needs the new address. This Mac itself needs no key (`http://127.0.0.1:47324/`). `PHONE_PORT` changes the port (47324). The month and the dates follow the phone's language; `&lang=en` in the address overrides it.
+The page is open to the network, so the address carries a pairing key (`?k=...`); the first visit with it leaves a cookie for the rest. The key is made on first run in `~/.config/tabby-pro/phone-key`. Delete that file to make a new key; every phone then needs the new address. This Mac itself needs no key (`http://127.0.0.1:47324/`). The board's live work map is passed through from the work map server, which itself only listens on this Mac. `PHONE_PORT` changes the port (47324); `PHONE=0` or `"phone": false` in `config.local.json` turns the phone page off. The month and the dates follow the phone's language; `&lang=en` in the address overrides it.
 
 Over USB with no network is planned, through a small app installed from Xcode.
 
@@ -153,7 +161,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `lcd.html`: the page, 1920 x 462
 - `statusline.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
 - `tabby-pro`: the command line (`refresh`, `status`)
-- `phone/`: the iPhone page (`index.html`) and the server that streams its data (`server.cjs`)
+- `phone/`: the iPhone page (`index.html`, its icon) and its server (`server.cjs`, started by `lcd.cjs`)
 - `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
 - `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
 - `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share

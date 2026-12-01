@@ -9,6 +9,7 @@
  * Usage:
  *   node lcd.cjs              keep the screen up to date
  *   node lcd.cjs --preview    write one picture to the temp folder and exit
+ *   node lcd.cjs --no-screen  no bar screen: only feed the phone page (phone/), with no browser and no trcc
  *
  * Needs: the work map server running (type /lot in a Claude Code session), and for the
  * screen, trcc with its API (this script starts it on API_PORT if it is not running).
@@ -21,7 +22,6 @@
  *   FPS           pictures per second to send  (default 6)
  *   JPEG_QUALITY  picture quality, 1 to 100    (default 70)
  */
-const { chromium } = require('playwright');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const http = require('node:http');
@@ -54,6 +54,36 @@ const refreshers = [];
 async function refreshAll() {
   await Promise.allSettled(refreshers.map((fn) => fn()));
 }
+
+/**
+ * Everything the page is told (window.setStatus, setPulls, setSprint, ...) goes through here, so it reaches every screen: the
+ * bar screen's page when there is one, and every phone page (phone/server.cjs). The latest value of each is kept, so a page
+ * that loads late, or reloads, is given the whole picture at once.
+ */
+class Feed {
+  constructor() {
+    this.page = null; // the bar screen's page, or null with --no-screen
+    this.last = new Map(); // what a new page needs: name (setStatus per session) -> [function name, data]
+    this.listeners = new Set(); // phone pages: fn(name, data)
+  }
+
+  async push(name, data) {
+    if (name === 'endSession') this.last.delete(`setStatus:${data}`);
+    else this.last.set(name === 'setStatus' ? `setStatus:${data?.session_id}` : name, [name, data]);
+    for (const listener of this.listeners) listener(name, data);
+    if (this.page) await this.page.evaluate(([n, d]) => window[n]?.(d), [name, data]).catch(() => {});
+  }
+
+  /** Hand a page that has just loaded everything it has missed. */
+  async replayTo(page) {
+    for (const [name, data] of this.last.values()) await page.evaluate(([n, d]) => window[n]?.(d), [name, data]).catch(() => {});
+  }
+
+  snapshot() {
+    return [...this.last.values()];
+  }
+}
+const feed = new Feed();
 // The CPU and memory dial (the "circular" HUD): the screen fades to it now and then. Its artwork is a third party's
 // theme, so it is not in this repo. Put dial.webm and dial-mask.png in ASSET_DIR (see the README); without them there is no dial.
 const ASSET_DIR = path.join(os.homedir(), '.cache', 'tabby-pro');
@@ -302,12 +332,12 @@ async function readMyPulls() {
 }
 
 /** Ask GitHub every PULLS_EVERY (10 minutes by default), and hand the page the counts. Without a prOwner the review view is simply not shown. */
-function startPulls(page) {
+function startPulls(feed) {
   if (!PR_OWNER) return null;
   const push = async () => {
     try {
       const pulls = await readPulls();
-      await page.evaluate((p) => window.setPulls?.(p), pulls);
+      await feed.push('setPulls', pulls);
       // The GitHub cache: the latest counts and when they were fetched. Anything else on this Mac can read it.
       await fs.writeFile(path.join(ASSET_DIR, 'github.json'), JSON.stringify({ fetchedAt: Date.now(), ...pulls }, null, 2)).catch(() => {});
     } catch (error) {
@@ -432,7 +462,7 @@ async function recordSprint(data) {
 }
 
 /** Ask Notion every ten minutes. With no token, or no ids, the sprint view is simply not shown. */
-function startSprint(page) {
+function startSprint(feed) {
   const token = notionToken();
   if (!token || !NOTION.sprintsId || !NOTION.tasksId) {
     // No Notion token: show whatever is in SPRINT_FILE (~/.cache/tabby-pro/sprint.json), if anything is. Anything can write that
@@ -441,7 +471,7 @@ function startSprint(page) {
     const pushFile = async () => {
       try {
         const data = JSON.parse(await fs.readFile(file, 'utf8'));
-        await page.evaluate((s) => window.setSprint?.(s), data);
+        await feed.push('setSprint', data);
         await recordSprint(data);
       } catch {
         // No file, or not valid JSON: there is no sprint view.
@@ -455,7 +485,7 @@ function startSprint(page) {
   const push = async () => {
     try {
       const data = await readSprint(token);
-      await page.evaluate((s) => window.setSprint?.(s), data);
+      await feed.push('setSprint', data);
       await recordSprint(data);
       lastError = '';
     } catch (error) {
@@ -472,7 +502,7 @@ function startSprint(page) {
  * Fetch the weather for config.weather { lat, lon, name } from Open-Meteo (free, no key) every 20 minutes and hand it to the page.
  * Only the coordinates leave this machine. Without config.weather there is no weather tile.
  */
-function startWeather(page) {
+function startWeather(feed) {
   const fixed = config.weather;
   const hasFixed = fixed && typeof fixed.lat === 'number' && typeof fixed.lon === 'number';
   if (!hasFixed && config.weather?.auto !== true) return null;
@@ -507,7 +537,7 @@ function startWeather(page) {
         low: data.daily.temperature_2m_min[0],
         rain: data.daily.precipitation_probability_max?.[0] ?? 0,
       };
-      await page.evaluate((w) => window.setWeather?.(w), weather);
+      await feed.push('setWeather', weather);
     } catch {
       // Offline or the service is down: the tile keeps its last reading for up to three hours, then goes.
     }
@@ -518,7 +548,7 @@ function startWeather(page) {
 }
 
 /** Hand the page today's calendar from CALENDAR_FILE every minute. No file means no calendar view. */
-function startCalendar(page) {
+function startCalendar(feed) {
   // With config.calendar.apple (a list of calendar names, see `swift calendar.swift --list`) the Mac's own Calendar is read
   // every 5 minutes into CALENDAR_FILE. It is local, so it costs nothing and has no rate limit.
   // A CALENDAR_FILE set by hand (to try the view with made-up days) is never overwritten.
@@ -543,7 +573,7 @@ function startCalendar(page) {
     try {
       const data = JSON.parse(await fs.readFile(CALENDAR_FILE, 'utf8'));
       if (!CALENDAR_TITLES) data.events = (data.events ?? []).map((event) => ({ ...event, title: 'Meeting' }));
-      await page.evaluate((c) => window.setCalendar?.(c), data);
+      await feed.push('setCalendar', data);
     } catch {
       // No file yet, or not valid JSON: there is no calendar view until there is.
     }
@@ -563,7 +593,7 @@ function startCalendar(page) {
 }
 
 /** Tell the page every two seconds whether the Mac's screen is locked, so it can show the flip clock. Mac only. */
-function startLockWatch(page) {
+function startLockWatch(feed) {
   const binary = path.join(os.homedir(), '.cache', 'tabby-pro', 'locked-bin');
   let ready = false;
   let last = null;
@@ -577,7 +607,7 @@ function startLockWatch(page) {
       const locked = stdout.trim() === '1';
       if (locked !== last) {
         last = locked;
-        await page.evaluate((on) => window.setLocked?.(on), locked);
+        await feed.push('setLocked', locked);
       }
     } catch {
       // Not a Mac, or the check failed: the screen behaves as if unlocked.
@@ -591,7 +621,7 @@ function startLockWatch(page) {
  * What to show on the screen, chosen in the Tabby Pro menu and kept in ~/.config/tabby-pro/show.json. Read every 3 seconds and
  * handed to the page when it changes. No file means everything is shown.
  */
-function startShow(page) {
+function startShow(feed) {
   const file = process.env.SHOW_FILE ?? path.join(os.homedir(), '.config', 'tabby-pro', 'show.json');
   let last = null;
   const push = async () => {
@@ -609,18 +639,18 @@ function startShow(page) {
     } catch {
       return; // half written: try again in 3 seconds
     }
-    await page.evaluate((s) => window.setShow?.(s), data).catch(() => {});
+    await feed.push('setShow', data);
   };
   push();
   return setInterval(push, 3000);
 }
 
 /** Send the page fresh numbers every two seconds. */
-function startSensors(page) {
+function startSensors(feed) {
   const push = async () => {
     try {
       const sensors = await readSensors();
-      if (sensors.cpu !== null) await page.evaluate((s) => window.setSensors?.(s), sensors);
+      if (sensors.cpu !== null) await feed.push('setSensors', sensors);
     } catch {
       // A sample that fails is skipped; the next one comes in two seconds.
     }
@@ -645,7 +675,7 @@ function lcdQuery() {
 async function gotoDesign(page, name, tour) {
   const url = name === 'hud' ? `${WORK_MAP_URL}/lcd${lcdQuery()}` : `${WORK_MAP_URL}/bar/${name}.html`;
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 10000 });
-  for (const s of statusCache.values()) await page.evaluate((x) => window.setStatus?.(x), s).catch(() => {});
+  await feed.replayTo(page);
   if (tour) {
     await page.evaluate((n) => {
       const tag = document.createElement('div');
@@ -682,7 +712,7 @@ function pickStatus(json) {
 }
 
 /** Receives what statusline.sh posts (this Mac only) and hands it to the page. */
-function startStatusReceiver(page) {
+function startStatusReceiver(feed) {
   const server = http.createServer((req, res) => {
     // GET /sessions: which sessions have posted status lately, and how many seconds ago (to see what is really open).
     if (req.method === 'GET' && req.url === '/sessions') {
@@ -711,7 +741,7 @@ function startStatusReceiver(page) {
             // The work map server keeps every session in memory and sends them all to a page that loads, so it must forget this one too.
             // It tells open pages itself; a session that is still working comes back with its next event.
             await fetch(`${WORK_MAP_URL}/close?session=${encodeURIComponent(id)}`, { method: 'POST', signal: AbortSignal.timeout(2000) }).catch(() => {});
-            await page.evaluate((x) => window.endSession?.(x), id).catch(() => {});
+            await feed.push('endSession', id);
           }
           res.writeHead(204).end();
         } catch {
@@ -739,7 +769,7 @@ function startStatusReceiver(page) {
         if (process.env.DEBUG_LIMITS && picked.limits) {
           log('limits', String(picked.session_id).slice(0, 8), '5h', picked.limits.five?.pct, picked.limits.five?.resetsAt, '7d', picked.limits.seven?.pct, picked.limits.seven?.resetsAt);
         }
-        if (picked.session_id) await page.evaluate((s) => window.setStatus?.(s), picked).catch(() => {});
+        if (picked.session_id) await feed.push('setStatus', picked);
         res.writeHead(204).end();
       } catch {
         res.writeHead(400).end();
@@ -751,18 +781,48 @@ function startStatusReceiver(page) {
   return server;
 }
 
+/** The phone page (phone/server.cjs) on PHONE_PORT, for phones on this network. PHONE=0 or "phone": false in config.local.json turns it off. */
+function startPhone() {
+  if (process.env.PHONE === '0' || config.phone === false) return null;
+  const { startPhoneServer } = require('./phone/server.cjs');
+  return startPhoneServer({ feed, workMapUrl: WORK_MAP_URL, assetDir: ASSET_DIR, root: __dirname, log });
+}
+
+/** With --no-screen: no bar screen, no browser, no trcc. Only the data, for the phone page. */
+async function mainNoScreen() {
+  const receiver = startStatusReceiver(feed);
+  const timers = [startSensors(feed), startPulls(feed), startSprint(feed), startCalendar(feed), startWeather(feed), startLockWatch(feed), startShow(feed)];
+  const phone = startPhone();
+  if (!phone) log('the phone page is turned off (PHONE=0 or "phone": false), so nothing would be shown: set it back on');
+  // The phone's board comes from the work map server: bring it back if it goes down.
+  timers.push(setInterval(() => ensureWorkMap().catch(() => {}), 30000));
+  const shutdown = () => {
+    receiver.close();
+    phone?.close();
+    for (const timer of timers) if (timer) clearInterval(timer);
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  log('running with no bar screen. Ctrl+C to stop.');
+}
+
 async function main() {
   const preview = process.argv.includes('--preview');
+  const noScreen = process.argv.includes('--no-screen') || process.env.SCREEN === '0';
   await fs.mkdir(OUT_DIR, { recursive: true });
   await ensureWorkMap(); // before the page opens: the page loads its map script from this server
+  if (noScreen && !preview) return mainNoScreen();
+  const { chromium } = require('playwright'); // only for the bar screen: --no-screen needs no npm install
   const browser = await chromium.launch();
   const page = await openPage(browser);
+  feed.page = page;
   page.on('pageerror', (error) => log('page error:', error.message));
 
   if (preview) {
-    const previewSensors = startSensors(page);
-    const previewPulls = startPulls(page);
-    const previewOthers = [startSprint(page), startCalendar(page), startWeather(page), startShow(page)];
+    const previewSensors = startSensors(feed);
+    const previewPulls = startPulls(feed);
+    const previewOthers = [startSprint(feed), startCalendar(feed), startWeather(feed), startShow(feed)];
     await page.waitForTimeout(Number(process.env.PREVIEW_WAIT_MS || 2000));
     if (process.env.DEBUG_PAGE) console.log('page:', JSON.stringify(await page.evaluate(() => ({ body: document.body.className, setShow: typeof window.setShow, titleFilter: getComputedStyle(document.getElementById('title')).filter }))));
     clearInterval(previewSensors);
@@ -779,14 +839,16 @@ async function main() {
     return;
   }
 
-  const receiver = startStatusReceiver(page);
-  const sensorTimer = startSensors(page);
-  const pullsTimer = startPulls(page);
-  const otherTimers = [startSprint(page), startCalendar(page), startWeather(page), startLockWatch(page), startShow(page)];
+  const receiver = startStatusReceiver(feed);
+  const sensorTimer = startSensors(feed);
+  const pullsTimer = startPulls(feed);
+  const otherTimers = [startSprint(feed), startCalendar(feed), startWeather(feed), startLockWatch(feed), startShow(feed)];
+  const phone = startPhone();
   let stopping = false;
   const shutdown = async () => {
     stopping = true;
     receiver.close();
+    phone?.close();
     clearInterval(sensorTimer);
     if (pullsTimer) clearInterval(pullsTimer);
     for (const timer of otherTimers) if (timer) clearInterval(timer);
