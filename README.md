@@ -63,11 +63,12 @@ Then add the work map hook, so the map can follow each session's tool calls, que
   "Notification":       [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
   "Stop":               [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
   "SubagentStop":       [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
-  "PreCompact":         [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }]
+  "PreCompact":         [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }],
+  "SessionEnd":         [{ "hooks": [{ "type": "command", "command": "/full/path/to/tabby-pro/work-map.sh" }] }]
 }
 ```
 
-The hook posts the event to the work map server on this Mac in the background and ends at once, so Claude never waits for it, and it prints nothing, so it never decides anything. The server keeps only a short name of each call, made by lot-map's own rules: the last two parts of a file's path, a web host, the description Claude wrote for a command. Never a command line, a file's text or a prompt. To remove it, delete those entries.
+The hook posts the event to the work map server on this Mac in the background and ends at once, so Claude never waits for it, and it prints nothing, so it never decides anything. The server keeps only a short name of each call, made by lot-map's own rules: the last two parts of a file's path, a web host, the description Claude wrote for a command. Never a command line, a file's text or a prompt. For a session's name it reads the title Claude Code keeps in the session's transcript (the one you or the desktop app gave it), and nothing else from it. To remove it, delete those entries.
 
 ## Run
 
@@ -147,8 +148,6 @@ It prints an address for each of this Mac's network names. Open one in Safari on
 The page asks iOS to keep the screen on, which iOS grants only after a touch: while it has not, a quiet line at the top says "Tap once to keep the screen on". Low Power Mode refuses it, and so do Home Screen apps before iOS 18.4; then set Settings > Display & Brightness > Auto-Lock to Never. Leave the phone on a charger.
 
 The page is open to the network, so the address carries a pairing key (`?k=...`); the first visit with it leaves a cookie for the rest. The key is made on first run in `~/.config/tabby-pro/phone-key`. Delete that file to make a new key; every phone then needs the new address. This Mac itself needs no key (`http://127.0.0.1:47324/`). The board's live work map is passed through from the work map server, which itself only listens on this Mac. `PHONE_PORT` changes the port (47324); `PHONE=0` or `"phone": false` in `config.local.json` turns the phone page off. The month and the dates follow the phone's language; `&lang=en` in the address overrides it.
-
-Over USB with no network is planned, through a small app installed from Xcode.
 
 ## How it works
 

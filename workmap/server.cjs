@@ -25,6 +25,7 @@ const path = require('node:path');
 const PORT = Number(process.env.WORK_MAP_PORT ?? 47321);
 const VENDOR = path.join(__dirname, 'vendor');
 const TITLES = path.join(os.homedir(), '.cache', 'tabby-pro', 'titles'); // the titles auto-title.sh gave sessions
+const PROJECTS = path.join(os.homedir(), '.claude', 'projects'); // where Claude Code keeps session transcripts
 const KEEP = 80; // entries per board, as lot-map keeps
 const CREW = 12; // subagents shown at once
 const GONE_MS = 6 * 60 * 60 * 1000; // a session silent this long is dropped
@@ -48,8 +49,51 @@ function sessionFor(e, now) {
   }
   s.at = now;
   if (typeof e.cwd === 'string' && e.cwd) s.cwd = e.cwd;
-  s.title = titleOf(id) || s.title;
+  s.title = transcriptTitle(id, e.transcript_path, now) || titleOf(id) || s.title;
   return s;
+}
+
+/**
+ * The session's title as Claude Code shows it (set by you, by the desktop app, or by a hook): the last "custom-title" line of
+ * its transcript. Only the end of the file is read, at most every 30 seconds, and only files under ~/.claude/projects.
+ */
+const titleCache = new Map(); // session id -> { at, title }
+function transcriptTitle(id, file, now) {
+  const cached = titleCache.get(id);
+  if (cached && now - cached.at < 30000) return cached.title;
+  let title = cached?.title ?? '';
+  if (typeof file === 'string' && path.resolve(file).startsWith(PROJECTS + path.sep) && file.endsWith('.jsonl')) {
+    try {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        // The desktop app writes the title again now and then, so the end of the file nearly always has it; the first look
+        // reads more, for a session whose title was set long ago.
+        const want = Math.min(size, cached ? 512 * 1024 : 16 * 1024 * 1024);
+        const buffer = Buffer.alloc(want);
+        fs.readSync(fd, buffer, 0, want, size - want);
+        const lines = buffer.toString('utf8').split('\n');
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (!lines[i].includes('"custom-title"')) continue;
+          try {
+            const line = JSON.parse(lines[i]);
+            if (line.type === 'custom-title' && typeof line.customTitle === 'string' && line.customTitle.trim()) {
+              title = line.customTitle.trim().slice(0, 120);
+              break;
+            }
+          } catch {
+            // A line cut at the start of the read: older, skip it.
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      // No such file yet.
+    }
+  }
+  titleCache.set(id, { at: now, title });
+  return title;
 }
 
 /** The title auto-title.sh gave the session, if it did. */
@@ -191,6 +235,7 @@ function broadcast(data) {
 }
 
 function close(id) {
+  titleCache.delete(id);
   if (!id || !sessions.delete(id)) return;
   broadcast({ closed: true, session: id });
 }
