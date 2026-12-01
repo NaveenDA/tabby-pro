@@ -240,9 +240,32 @@ function close(id) {
   broadcast({ closed: true, session: id });
 }
 
+// A turn that is interrupted or fails sends no Stop, so its open rows would read as working for ever, and the phone would never go
+// back to its clock. A session silent for a while has its open rows closed: the model's after 10 minutes, a tool's after 30 (a long
+// build is quiet too). A question waiting for you stays: that one is real.
+const STALE_MODEL_MS = 10 * 60000;
+const STALE_TOOL_MS = 30 * 60000;
+function closeStale(s, now) {
+  const quiet = now - s.at;
+  if (quiet < STALE_MODEL_MS) return false;
+  let changed = false;
+  s.board.entries = s.board.entries.map((x) => {
+    if (x.status !== 'run' || x.station === 'you') return x;
+    if (x.station !== 'model' && quiet < STALE_TOOL_MS) return x;
+    changed = true;
+    return { ...x, status: 'ok', endedAt: now };
+  });
+  if (changed) {
+    s.thinking = null;
+    if (quiet >= STALE_TOOL_MS) s.open.clear();
+  }
+  return changed;
+}
+
 setInterval(() => {
   const now = Date.now();
   for (const [id, s] of sessions) if (now - s.at > GONE_MS) close(id);
+  for (const s of sessions.values()) if (closeStale(s, now)) broadcast(view(s));
   for (const res of clients) res.write(': ping\n\n');
 }, 30000);
 
