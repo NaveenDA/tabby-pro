@@ -3,7 +3,7 @@
 //
 // Claude Code tells it through its settings hooks (work-map.sh posts each hook's JSON here). For every session it keeps a
 // board in lot-map's shape (entries per station, counts, faults) and streams it to the board's pages. The drawing code is
-// lot-map's own (workmap/vendor/, MIT), so the map looks as it does in lot-map's pane.
+// lot-map's own (MIT): built into workmap/vendor/ from the installed lot-map plugin at start, so the map looks as in its pane.
 //
 //   GET  /map.js, /setup.js, ...   lot-map's drawing code, for the page (import { drawMap, setupFrom } from '/map.js')
 //   GET  /stream                   server-sent events: every session's board, then each change ({ closed: true } when one ends)
@@ -256,6 +256,16 @@ function readBody(req, limit, done) {
 }
 
 async function main() {
+  // lot-map's drawing code is built from the installed plugin (workmap/vendor.mjs), and built again when lot-map is updated.
+  const vendor = await import(require('node:url').pathToFileURL(path.join(__dirname, 'vendor.mjs')).href);
+  const dir = vendor.findLotMap();
+  if (dir) {
+    const made = vendor.build(dir);
+    if (made.built) console.log(`built the map's drawing code from lot-map ${made.version}`);
+  } else if (!fs.existsSync(path.join(VENDOR, 'map.js'))) {
+    console.error('lot-map was not found, and the map needs its drawing code. Install it: claude plugin install lot-map --marketplace alexeyw/lot-map');
+    process.exit(1);
+  }
   lot = await import(require('node:url').pathToFileURL(path.join(VENDOR, 'map.js')).href);
   setup = lot.setupFrom({});
 

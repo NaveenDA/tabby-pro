@@ -3,6 +3,7 @@ https://github.com/runcat-dev/RunCat365 (RunCat365/resources/runners/cat), used 
 Apache License 2.0. The licence text is in assets/runner/LICENSE-RunCat365.txt.
 The frames are used unchanged.
 
-The work map drawing code in workmap/vendor/ comes from lot-map, https://github.com/alexeyw/lot-map,
-Copyright (c) 2026 Aleksei Volodin, used under the MIT License (workmap/vendor/LICENSE). It is lot-map's
-hooks/*.ts with the types stripped by workmap/vendor.mjs, otherwise unchanged.
+The work map draws with code from lot-map, https://github.com/alexeyw/lot-map, Copyright (c) 2026
+Aleksei Volodin, under the MIT License. It is not kept in this repository: workmap/vendor.mjs builds it
+into workmap/vendor/ from the installed lot-map plugin, with the types stripped and otherwise unchanged,
+and copies lot-map's LICENSE beside it.

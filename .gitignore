@@ -6,3 +6,4 @@ node_modules/
 .DS_Store
 config.local.json
 !phone/*.png
+workmap/vendor/

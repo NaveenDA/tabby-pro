@@ -31,6 +31,7 @@ It switches by itself. A session waiting on you takes the screen. Sessions that 
 - [trcc-linux](https://pypi.org/project/trcc-linux/) (`pipx install trcc-linux`, plus `brew install p7zip ffmpeg` on a Mac). It talks to the screen.
 - Node 22 or later.
 - The `work-map.sh` hook in your Claude Code settings (below). The feed starts the work map server itself (`workmap/server.cjs`, port 47321, this Mac only).
+- The [lot-map](https://github.com/alexeyw/lot-map) plugin, whose drawing code the map uses: `claude plugin install lot-map --marketplace alexeyw/lot-map` (it also shows the map in a pane beside the chat). Another copy of lot-map works too: set `LOT_MAP_DIR` to its folder.
 
 ## Set up
 
@@ -151,7 +152,7 @@ The page is open to the network, so the address carries a pairing key (`?k=...`)
 
 ## How it works
 
-1. `work-map.sh` posts each Claude Code hook event to the work map server (`workmap/server.cjs`), which keeps a board per session in lot-map's shape and streams it. Its `map.js` is lot-map's drawing code, copied into `workmap/vendor/` by `node workmap/vendor.mjs` (run it again to take a newer lot-map).
+1. `work-map.sh` posts each Claude Code hook event to the work map server (`workmap/server.cjs`), which keeps a board per session in lot-map's shape and streams it. Its `map.js` is lot-map's drawing code, which the server builds into `workmap/vendor/` from the installed lot-map plugin when it starts (`workmap/vendor.mjs`), and again after lot-map is updated. That folder is not kept in git.
 2. `lcd.cjs` opens `lcd.html` in a headless browser at the work map server's own address, so the page can use the server's live stream and its `map.js`.
 3. About 12 times a second it takes a picture of the page and sends it to the screen through the local trcc API.
 4. `statusline.sh` runs inside every Claude Code session. It posts that session's data (cost, context, limits, cache, pull request) to a small receiver in `lcd.cjs`, which hands it to the page.
@@ -178,7 +179,7 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 - `lcd.cjs`: the feed that draws the page and sends pictures to the screen
 - `lcd.html`: the page, 1920 x 462
 - `statusline.sh`, `work-map.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
-- `workmap/`: the work map server (`server.cjs`) and lot-map's drawing code (`vendor/`, made by `vendor.mjs`)
+- `workmap/`: the work map server (`server.cjs`) and `vendor.mjs`, which builds lot-map's drawing code into `vendor/` (not in git)
 - `tabby-pro`: the command line (`refresh`, `status`)
 - `phone/`: the iPhone page (`index.html`, its icon) and its server (`server.cjs`, started by `lcd.cjs`)
 - `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
