@@ -93,6 +93,8 @@ const NOTION = {
 const CALENDAR_FILE = process.env.CALENDAR_FILE ?? path.join(os.homedir(), '.cache', 'tabby-pro', 'calendar.json');
 const CALENDAR_TITLES = config.calendar?.showTitles !== false;
 const OUT_DIR = path.join(os.tmpdir(), 'tabby-pro');
+const CAPTURE_RUST = process.env.CAPTURE === 'rust'; // the Rust feed sends the pictures (see feed/README.md)
+const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const log = (...args) => console.log(new Date().toISOString().slice(11, 19), ...args);
@@ -178,10 +180,18 @@ async function prepareScreen() {
   await post('overlay', { enabled: false });
 }
 
+// The multipart body is built by hand. FormData with a Blob in Node's fetch kept every picture in memory: about 13 MB a minute,
+// 12 GB after 18 hours (seen 2026-12-02). A plain Buffer body is freed once it is sent.
+const BOUNDARY = '----tabbypro7f3a9c';
+const PART_HEAD = Buffer.from(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="image"; filename="frame.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`);
+const PART_TAIL = Buffer.from(`\r\n--${BOUNDARY}--\r\n`);
+
 async function sendPicture(jpeg) {
-  const form = new FormData();
-  form.append('image', new Blob([jpeg], { type: 'image/jpeg' }), 'frame.jpg');
-  const response = await fetch(`${BASE}/send-image`, { method: 'POST', body: form });
+  const response = await fetch(`${BASE}/send-image`, {
+    method: 'POST',
+    headers: { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
+    body: Buffer.concat([PART_HEAD, jpeg, PART_TAIL]),
+  });
   await response.arrayBuffer();
   if (!response.ok) throw new Error(`send-image: HTTP ${response.status}`);
 }
@@ -755,7 +765,9 @@ async function main() {
   const preview = process.argv.includes('--preview');
   await fs.mkdir(OUT_DIR, { recursive: true });
   await ensureWorkMap(); // before the page opens: the page loads its map script from this server
-  const browser = await chromium.launch();
+  // CAPTURE=rust: the Rust feed (feed/) takes the pictures over this debugging port and sends them; this script keeps the page
+  // and its data up to date and sends nothing.
+  const browser = await chromium.launch(CAPTURE_RUST ? { args: [`--remote-debugging-port=${CDP_PORT}`] } : {});
   const page = await openPage(browser);
   page.on('pageerror', (error) => log('page error:', error.message));
 
@@ -863,6 +875,11 @@ async function main() {
           log('reload failed:', error.message.split('\n')[0]);
         }
       }
+    }
+    if (CAPTURE_RUST) {
+      // The Rust feed takes and sends the pictures; only the page check above runs here.
+      await sleep(1000);
+      continue;
     }
     // The screen's firmware can hang (trcc then logs "USB write ... timed out" and every picture is refused). Only a replug clears
     // it, and a stream of refused pictures does not help, so after a minute of refusals stop sending, say so, and every 30 seconds
