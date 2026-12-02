@@ -1,0 +1,343 @@
+//! Which view is up: lcd.html's rules. Most of the time the board. Every viewEvery seconds one extra view comes up for
+//! viewFor seconds, in turn, skipping any with nothing to show. A waiting question always brings the board back. A locked
+//! Mac shows the flip clock. A meeting alert beats everything. With no session open, the screen rests on a home view.
+//! Times are in milliseconds; the host calls `tick` often.
+
+use std::collections::HashSet;
+
+use crate::views::Event;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    Dial,
+    Flip,
+    Review,
+    Sprint,
+    Calendar,
+    Meet,
+}
+
+impl View {
+    pub fn parse(s: &str) -> Option<View> {
+        match s {
+            "dial" => Some(View::Dial),
+            "flip" => Some(View::Flip),
+            "review" => Some(View::Review),
+            "sprint" => Some(View::Sprint),
+            "calendar" => Some(View::Calendar),
+            "meet" => Some(View::Meet),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Dial => "dial",
+            View::Flip => "flip",
+            View::Review => "review",
+            View::Sprint => "sprint",
+            View::Calendar => "calendar",
+            View::Meet => "meet",
+        }
+    }
+}
+
+/// What the rules need to know at this moment.
+pub struct Facts<'a> {
+    pub now: f64,
+    pub waiting: bool,
+    pub no_sessions: bool,
+    pub locked: bool,
+    /// Ready to show, per view (data present and fresh).
+    pub ready: &'a dyn Fn(View) -> bool,
+    pub view_on: &'a dyn Fn(View) -> bool,
+    pub only: Option<String>,
+    pub meeting_alert: bool,
+    pub events: &'a [Event],
+    pub calendar_fresh: bool,
+}
+
+pub struct Rotation {
+    pub shown: Option<View>,
+    resting: bool,
+    pub alert_until: f64,
+    pub alert_for: Option<Event>,
+    fired: HashSet<String>,
+    turn: usize,
+    views: Vec<View>,
+    every: f64,
+    hold: f64,
+    /// When the next rotation step is due, and whether an extra view is up for the rotation.
+    next: f64,
+    up: bool,
+    locked: bool,
+    /// SHOW: one view kept up, to look at it.
+    fixed: Option<View>,
+}
+
+impl Rotation {
+    pub fn new(views: &[String], every_secs: f64, for_secs: f64, now: f64, fixed: Option<View>) -> Rotation {
+        Rotation {
+            shown: None,
+            resting: false,
+            alert_until: 0.0,
+            alert_for: None,
+            fired: HashSet::new(),
+            turn: 0,
+            views: views.iter().filter_map(|v| View::parse(v)).collect(),
+            every: every_secs * 1000.0,
+            hold: for_secs * 1000.0,
+            next: now + (every_secs * 1000.0 - for_secs * 1000.0).max(1000.0),
+            up: false,
+            locked: false,
+            fixed,
+        }
+    }
+
+    fn home(&self, f: &Facts) -> Option<View> {
+        if !f.no_sessions {
+            return None;
+        }
+        if (f.view_on)(View::Dial) && (f.ready)(View::Dial) {
+            return Some(View::Dial);
+        }
+        if (f.view_on)(View::Flip) {
+            return Some(View::Flip);
+        }
+        None
+    }
+
+    fn show_view(&mut self, name: Option<View>, f: &Facts) {
+        self.resting = false;
+        let mut name = name;
+        if f.now < self.alert_until {
+            name = Some(View::Meet);
+        } else if f.locked {
+            name = Some(View::Flip);
+        } else if name.is_none() {
+            if let Some(h) = self.home(f) {
+                name = Some(h);
+                self.resting = true;
+            }
+        }
+        self.shown = name;
+    }
+
+    /// True in the ten minutes before the next meeting, so the calendar takes the slot.
+    fn meeting_soon(f: &Facts) -> bool {
+        f.events.iter().find(|e| e.s > f.now).is_some_and(|e| e.s - f.now <= 10.0 * 60000.0)
+    }
+
+    pub fn tick(&mut self, f: &Facts) {
+        let now = f.now;
+        if let Some(v) = self.fixed {
+            self.shown = Some(v);
+            return;
+        }
+        // The lock: on, the flip clock; off, back to the board.
+        if f.locked != self.locked {
+            self.locked = f.locked;
+            self.show_view(if f.locked { Some(View::Flip) } else { None }, f);
+        }
+        self.meet_tick(f);
+        // A question arriving while an extra view is up brings the board back.
+        // A held view ("only") gives way too; it comes back once the question is answered.
+        if f.waiting && self.shown.is_some() && !f.locked && now >= self.alert_until {
+            self.show_view(None, f);
+        }
+        // "only": hold that view up (a question still wins, above).
+        if let Some(only) = &f.only {
+            if !f.waiting {
+                let want = if only == "board" { None } else { View::parse(only) };
+                if self.shown != want && now >= self.alert_until {
+                    self.show_view(want, f);
+                }
+            }
+        }
+        // Rest on the home view when the last session ends; leave it when one starts.
+        if now >= self.alert_until && !f.locked {
+            if self.shown.is_none() && self.home(f).is_some() {
+                self.show_view(None, f);
+            } else if self.resting && self.home(f) != self.shown {
+                self.show_view(None, f);
+            }
+        }
+        // The rotation.
+        if now < self.next || self.every <= 0.0 || self.hold <= 0.0 {
+            return;
+        }
+        if self.up {
+            self.up = false;
+            self.next = now + (self.every - self.hold).max(1000.0);
+            self.show_view(None, f);
+            return;
+        }
+        if f.waiting {
+            self.next = now + 3000.0;
+            return;
+        }
+        self.next = now + (self.every - self.hold).max(1000.0);
+        if f.only.is_some() {
+            return;
+        }
+        let list: Vec<View> = self.views.iter().copied().filter(|v| (f.view_on)(*v)).collect();
+        if list.is_empty() {
+            return;
+        }
+        let mut pick = None;
+        if (f.view_on)(View::Calendar) && self.views.contains(&View::Calendar) && (f.ready)(View::Calendar) && Self::meeting_soon(f) {
+            pick = Some(View::Calendar);
+        } else {
+            for i in 0..list.len() {
+                let candidate = list[(self.turn + i) % list.len()];
+                if (f.ready)(candidate) {
+                    pick = Some(candidate);
+                    self.turn += i + 1;
+                    break;
+                }
+            }
+        }
+        if let Some(v) = pick {
+            self.show_view(Some(v), f);
+            self.up = true;
+            self.next = now + self.hold;
+        }
+    }
+
+    /// At 10, 5 and 2 minutes before a meeting, and when it starts, the meeting alert takes the screen for 25 seconds
+    /// (45 at 10 minutes). Each moment fires once per meeting.
+    fn meet_tick(&mut self, f: &Facts) {
+        let now = f.now;
+        if f.meeting_alert && f.calendar_fresh && now >= self.alert_until {
+            for e in f.events {
+                let left = e.s - now;
+                let moment = if left <= 0.0 && left > -60000.0 {
+                    Some(0)
+                } else if left > 0.0 && left <= 120000.0 {
+                    Some(2)
+                } else if left > 0.0 && left <= 300000.0 {
+                    Some(5)
+                } else if left > 0.0 && left <= 600000.0 {
+                    Some(10)
+                } else {
+                    None
+                };
+                let Some(m) = moment else { continue };
+                let key = |m: i32| format!("{}-{}-{m}", e.s, e.title);
+                if self.fired.contains(&key(m)) {
+                    continue;
+                }
+                // Bigger moments already passed (started late) count as fired.
+                for b in [10, 5, 2, 0] {
+                    if b >= m {
+                        self.fired.insert(key(b));
+                    }
+                }
+                self.alert_for = Some(e.clone());
+                self.alert_until = now + if m == 10 { 45000.0 } else { 25000.0 };
+                break;
+            }
+        }
+        let active = now < self.alert_until && self.alert_for.is_some();
+        if active && self.shown != Some(View::Meet) {
+            self.show_view(Some(View::Meet), f);
+        } else if !active && self.shown == Some(View::Meet) {
+            self.show_view(None, f);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts<'a>(now: f64, ready: &'a dyn Fn(View) -> bool, on: &'a dyn Fn(View) -> bool, events: &'a [Event]) -> Facts<'a> {
+        Facts { now, waiting: false, no_sessions: false, locked: false, ready, view_on: on, only: None, meeting_alert: true, events, calendar_fresh: true }
+    }
+
+    fn views() -> Vec<String> {
+        ["dial", "flip", "review"].iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn views_take_turns_and_skip_the_unready() {
+        let ready = |v: View| v != View::Dial;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        r.tick(&facts(1000.0, &ready, &on, &[]));
+        assert_eq!(r.shown, None);
+        r.tick(&facts(50_000.0, &ready, &on, &[]));
+        assert_eq!(r.shown, Some(View::Flip));
+        r.tick(&facts(60_000.0, &ready, &on, &[]));
+        assert_eq!(r.shown, None);
+        r.tick(&facts(110_000.0, &ready, &on, &[]));
+        assert_eq!(r.shown, Some(View::Review));
+    }
+
+    #[test]
+    fn a_question_brings_the_board_back_and_holds_the_rotation() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        r.tick(&facts(50_000.0, &ready, &on, &[]));
+        assert!(r.shown.is_some());
+        let mut f = facts(52_000.0, &ready, &on, &[]);
+        f.waiting = true;
+        r.tick(&f);
+        assert_eq!(r.shown, None);
+    }
+
+    #[test]
+    fn a_question_beats_a_held_view_which_then_comes_back() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        let mut f = facts(1000.0, &ready, &on, &[]);
+        f.only = Some("flip".into());
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Flip));
+        f.now = 2000.0;
+        f.waiting = true;
+        r.tick(&f);
+        assert_eq!(r.shown, None);
+        f.now = 3000.0;
+        f.waiting = false;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Flip));
+    }
+
+    #[test]
+    fn a_locked_mac_shows_the_clock() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        let mut f = facts(1000.0, &ready, &on, &[]);
+        f.locked = true;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Flip));
+    }
+
+    #[test]
+    fn no_sessions_rests_on_the_dial() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        let mut f = facts(1000.0, &ready, &on, &[]);
+        f.no_sessions = true;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Dial));
+    }
+
+    #[test]
+    fn a_meeting_in_five_minutes_raises_the_alert_once() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let ev = [Event { title: "Daily Huddle".into(), s: 300_000.0 + 1000.0, e: 900_000.0, people: 8, video: true }];
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        r.tick(&facts(1000.0, &ready, &on, &ev));
+        assert_eq!(r.shown, Some(View::Meet));
+        r.tick(&facts(30_000.0, &ready, &on, &ev));
+        assert_eq!(r.shown, None);
+        r.tick(&facts(31_000.0, &ready, &on, &ev));
+        assert_ne!(r.shown, Some(View::Meet));
+    }
+}
