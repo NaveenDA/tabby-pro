@@ -1,8 +1,13 @@
-// A menu bar app that starts and stops the bar screen feed (node lcd.cjs) and can open at login.
+// A menu bar app that runs the Tabby Pro feed and can open at login. With the bar screen plugged in it runs `node lcd.cjs`, which
+// feeds the screen and the phone page; with no screen it runs `node lcd.cjs --no-screen`, the phone page alone.
 // Build it with ./build.sh. It has no window and no Dock icon, only the menu bar item.
 import Cocoa
+import CoreImage
 import IOKit
 import ServiceManagement
+
+/// How the feed runs: with the bar screen (and the phone page), or the phone page alone.
+enum Mode { case screen, phone }
 
 /// Is the screen (the Trofeo Vision, USB 0416:5408) plugged in? Asked of IOKit, so it needs neither the driver nor the feed.
 func screenPlugged() -> Bool {
@@ -99,17 +104,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let defaults = UserDefaults.standard
 
   let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  let phoneStateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "")
-  let restartItem = NSMenuItem(title: "Restart screen", action: #selector(restart), keyEquivalent: "")
-  let autoStartItem = NSMenuItem(title: "Start the screen when this app opens", action: #selector(toggleAutoStart), keyEquivalent: "")
+  let restartItem = NSMenuItem(title: "Restart", action: #selector(restart), keyEquivalent: "")
+  let pairItem = NSMenuItem(title: "Pair a phone…", action: #selector(pairPhone), keyEquivalent: "")
+  let phoneItem = NSMenuItem(title: "Phone page (keeps running with no screen)", action: #selector(togglePhone), keyEquivalent: "")
+  let autoStartItem = NSMenuItem(title: "Start when this app opens", action: #selector(toggleAutoStart), keyEquivalent: "")
   let loginItem = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
   let cpuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let memItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let netItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-  let quitStopItem = NSMenuItem(title: "Quit and stop the screen", action: #selector(quitAndStop), keyEquivalent: "q")
-  let quitKeepItem = NSMenuItem(title: "Quit, keep the screen showing", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+  let quitStopItem = NSMenuItem(title: "Quit and stop Tabby Pro", action: #selector(quitAndStop), keyEquivalent: "q")
+  let quitKeepItem = NSMenuItem(title: "Quit, keep Tabby Pro running", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
   var missingChecks = 0 // refreshes in a row with no screen plugged in
-  var stoppedForNoScreen = false // the app stopped the feed because the screen went; it starts it again when the screen is back
+  var wanted = false // the feed should run (false after Stop in the menu); the mode follows the screen
+  var phones = 0 // phones with the phone page open, from the feed's GET /phones
   var latency: Double? = 0
   var netTimer: Timer?
   var timer: Timer?
@@ -124,15 +133,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let menu = NSMenu()
     menu.delegate = self
-    for entry in [toggleItem, restartItem, autoStartItem, loginItem, quitStopItem] { entry.target = self }
+    for entry in [toggleItem, restartItem, pairItem, phoneItem, autoStartItem, loginItem, quitStopItem] { entry.target = self }
     menu.addItem(cpuItem)
     menu.addItem(memItem)
     menu.addItem(netItem)
     menu.addItem(.separator())
     menu.addItem(stateItem)
+    menu.addItem(phoneStateItem)
     menu.addItem(.separator())
     menu.addItem(toggleItem)
     menu.addItem(restartItem)
+    menu.addItem(pairItem)
     let refreshItem = NSMenuItem(title: "Refresh data now", action: #selector(refreshData), keyEquivalent: "r")
     refreshItem.target = self
     menu.addItem(refreshItem)
@@ -143,20 +154,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let showParent = NSMenuItem(title: "Show on the screen", action: nil, keyEquivalent: "")
     showParent.submenu = buildShowMenu()
     menu.addItem(showParent)
+    menu.addItem(phoneItem)
     menu.addItem(autoStartItem)
     menu.addItem(loginItem)
     menu.addItem(.separator())
-    // Two ways out. Quit and stop ends the feed and the driver too. Keeping the screen showing only makes sense with a screen
-    // plugged in and the feed running, so that one is hidden otherwise.
+    // Two ways out. Quit and stop ends the feed and the driver too. Keeping it running is shown only while it runs.
     menu.addItem(quitStopItem)
     menu.addItem(quitKeepItem)
     item.menu = menu
 
     if defaults.object(forKey: "autoStart") == nil { defaults.set(true, forKey: "autoStart") }
-    // With no screen plugged in, wait for it: refresh() starts the feed when the screen appears.
-    if defaults.bool(forKey: "autoStart") && !isRunning() {
-      if screenPlugged() { start() } else { stoppedForNoScreen = true }
-    }
+    if defaults.object(forKey: "phone") == nil { defaults.set(true, forKey: "phone") }
+    // refresh() starts the feed in the mode that fits: with the screen if it is plugged in, else the phone page alone.
+    wanted = defaults.bool(forKey: "autoStart") || runningMode() != nil
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
     sample()
@@ -323,55 +333,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return p.terminationStatus
   }
 
-  func isRunning() -> Bool { shell("/usr/bin/pgrep", ["-f", "(^|/)node lcd\\.cjs$"]) == 0 }
+  /// Which feed runs, if any. `npm run phone` counts as the phone mode too.
+  func runningMode() -> Mode? {
+    if shell("/usr/bin/pgrep", ["-f", "(^|/)node lcd\\.cjs --no-screen$"]) == 0 { return .phone }
+    if shell("/usr/bin/pgrep", ["-f", "(^|/)node lcd\\.cjs$"]) == 0 { return .screen }
+    return nil
+  }
+
+  func isRunning() -> Bool { runningMode() != nil }
+
+  /// The mode that fits now: the screen when it is plugged in, else the phone page alone (when it is on), else nothing.
+  /// The screen counts as gone after two checks in a row without it (about 6 seconds), so a loose cable does not flap.
+  func fittingMode(plugged: Bool) -> Mode? {
+    guard wanted else { return nil }
+    if plugged || missingChecks < 2 { return plugged ? .screen : runningMode() ?? .screen }
+    return defaults.bool(forKey: "phone") ? .phone : nil
+  }
 
   func refresh() {
-    var running = isRunning()
     let plugged = screenPlugged()
-    // No screen for two checks in a row (about 6 seconds): stop the feed and the driver, so nothing is drawn, sent or retried.
-    // When the screen comes back, start again, but only if it was this that stopped them, never after a Stop from the menu.
     missingChecks = plugged ? 0 : missingChecks + 1
-    if running && missingChecks >= 2 {
-      stop()
-      stoppedForNoScreen = true
-      running = false
-    } else if plugged && stoppedForNoScreen && !running {
-      stoppedForNoScreen = false
-      start()
-      running = true
+    var mode = runningMode()
+    let fits = fittingMode(plugged: plugged)
+    // Switch when the screen comes or goes: with no screen nothing is drawn, sent or retried, and the driver is stopped; the
+    // phone page carries on. After Stop in the menu nothing starts again by itself.
+    if mode != fits && !(fits == .screen && !plugged) {
+      if mode != nil { stop() }
+      if let fits { start(fits) }
+      mode = fits
     }
-    stateItem.title = !plugged ? "No screen plugged in" : running ? "Screen is running" : "Screen is stopped"
-    toggleItem.title = running ? "Stop screen" : "Start screen"
-    toggleItem.isEnabled = plugged || running
-    restartItem.isEnabled = running && plugged
-    quitKeepItem.isHidden = !(plugged && running)
+    let phoneOn = defaults.bool(forKey: "phone")
+    stateItem.title = !plugged ? "No screen plugged in" : mode == .screen ? "Screen is running" : "Screen is stopped"
+    phoneStateItem.title = !phoneOn ? "Phone page is off" : mode == nil ? "Phone page is stopped"
+      : phones == 0 ? "Phone page is on · no phone open" : "Phone page is on · \(phones) phone\(phones == 1 ? "" : "s") open"
+    toggleItem.title = mode != nil ? "Stop Tabby Pro" : "Start Tabby Pro"
+    toggleItem.isEnabled = mode != nil || plugged || phoneOn
+    restartItem.isEnabled = mode != nil
+    pairItem.isEnabled = phoneOn
+    quitKeepItem.isHidden = mode == nil
+    phoneItem.state = phoneOn ? .on : .off
     autoStartItem.state = defaults.bool(forKey: "autoStart") ? .on : .off
     loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    countPhones()
+  }
+
+  /// Ask the feed how many phones have the page open, off the main thread; shown on the next refresh.
+  func countPhones() {
+    guard let url = URL(string: "http://127.0.0.1:47323/phones") else { return }
+    URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 1)) { [weak self] data, _, _ in
+      let n = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["phones"] as? Int ?? 0
+      DispatchQueue.main.async { self?.phones = n }
+    }.resume()
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) { refresh(); refreshShowChecks() }
 
-  /// macOS asks this before it shows each item of ours, and its answer wins over isEnabled. With no screen there is nothing to
-  /// start or restart.
+  /// macOS asks this before it shows each item of ours, and its answer wins over isEnabled.
   @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-    if menuItem === toggleItem || menuItem === restartItem { return menuItem.isEnabled }
+    if menuItem === toggleItem || menuItem === restartItem || menuItem === pairItem { return menuItem.isEnabled }
     return true
   }
 
   // MARK: actions
 
-  func start() {
+  func start(_ mode: Mode) {
     guard !dir.isEmpty, !isRunning() else { return }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     // The node found when the app was built: a menu bar app does not get the PATH a terminal has.
     let node = Bundle.main.object(forInfoDictionaryKey: "TabbyProNode") as? String ?? "node"
-    p.arguments = ["-c", "cd '\(dir)' && exec '\(node)' lcd.cjs >> '\(log)' 2>&1"]
+    let phone = defaults.bool(forKey: "phone") ? "" : "PHONE=0 "
+    let args = mode == .phone ? "lcd.cjs --no-screen" : "lcd.cjs"
+    p.arguments = ["-c", "cd '\(dir)' && \(phone)exec '\(node)' \(args) >> '\(log)' 2>&1"]
     try? p.run()
   }
 
   func stop() {
-    _ = shell("/usr/bin/pkill", ["-f", "(^|/)node lcd\\.cjs$"])
+    _ = shell("/usr/bin/pkill", ["-f", "(^|/)node lcd\\.cjs( --no-screen)?$"])
     // The feed blanks the screen as it quits. Wait for it to finish (up to 5 seconds) before the rest is cleared.
     for _ in 0..<25 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
     // Killed outright: told to quit while it retries a hung screen, trcc can crash in libusb (see restartDriver in lcd.cjs).
@@ -380,12 +418,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func toggle() {
-    if isRunning() { stop(); stoppedForNoScreen = false } else { start() }
+    wanted = !isRunning()
+    if !wanted { stop() }
     refresh()
   }
 
   /// Stop the feed and the driver, then quit: nothing of Tabby Pro is left running.
   @objc func quitAndStop() {
+    wanted = false
     stop()
     NSApp.terminate(nil)
   }
@@ -401,8 +441,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc func restart() {
     stop()
     Thread.sleep(forTimeInterval: 1.0)
-    start()
+    wanted = true
     refresh()
+  }
+
+  /// The phone page on or off. Off, the feed stops with the screen as it used to; a running feed restarts to take the change.
+  @objc func togglePhone() {
+    defaults.set(!defaults.bool(forKey: "phone"), forKey: "phone")
+    if isRunning() { stop() }
+    refresh()
+  }
+
+  /// Show the phone page's address as a QR code, to open it on the phone's camera: then Share > Add to Home Screen.
+  @objc func pairPhone() {
+    let keyFile = NSString(string: "~/.config/tabby-pro/phone-key").expandingTildeInPath
+    let alert = NSAlert()
+    guard let key = (try? String(contentsOfFile: keyFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+      alert.messageText = "No pairing key yet"
+      alert.informativeText = "Start Tabby Pro once with the phone page on: it makes the key."
+      alert.runModal()
+      return
+    }
+    // The Mac's .local name: the phone finds it on the same network, and it stays the same when the address changes.
+    var host = ProcessInfo.processInfo.hostName
+    if !host.hasSuffix(".local") { host = (host.split(separator: ".").first.map(String.init) ?? host) + ".local" }
+    let address = "http://\(host):47324/?k=\(key)"
+    alert.messageText = "Pair a phone"
+    alert.informativeText = "On the phone, on the same network: point the camera at the code and open the page in Safari, then Share > Add to Home Screen. The address carries the pairing key, so show it only to your own phone."
+    if let image = qrCode(address) {
+      let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
+      view.image = image
+      alert.accessoryView = view
+    }
+    alert.addButton(withTitle: "Done")
+    alert.addButton(withTitle: "Copy the address")
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertSecondButtonReturn {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(address, forType: .string)
+    }
+  }
+
+  func qrCode(_ text: String) -> NSImage? {
+    guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+    filter.setValue(Data(text.utf8), forKey: "inputMessage")
+    filter.setValue("M", forKey: "inputCorrectionLevel")
+    guard let code = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
+    let rep = NSCIImageRep(ciImage: code)
+    let image = NSImage(size: NSSize(width: 220, height: 220))
+    image.addRepresentation(rep)
+    return image
   }
 
   @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: log)) }

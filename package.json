@@ -5,7 +5,8 @@
   "private": true,
   "scripts": {
     "start": "node lcd.cjs",
-    "preview": "node lcd.cjs --preview"
+    "preview": "node lcd.cjs --preview",
+    "phone": "node lcd.cjs --no-screen"
   },
   "dependencies": {
     "playwright": "1.59.1"

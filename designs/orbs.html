@@ -77,7 +77,7 @@ function draw(now) {
     g += text(x + 246, 446, l.pct === null ? '--' : `${l.pct}%${l.left ? ` · ${l.left}` : ''}`, 15, '#c9d3e8')
   })
   g += text(1880, 34, clockText(now), 24, '#56627a', 'text-anchor="end" letter-spacing="4"')
-  if (list.length === 0) g += text(960, 230, 'Waiting for a Claude Code session. Type /lot in one.', 26, '#5b6f94', 'text-anchor="middle"')
+  if (list.length === 0) g += text(960, 230, 'Waiting for a Claude Code session.', 26, '#5b6f94', 'text-anchor="middle"')
   document.getElementById('v').innerHTML = g
 }
 start(draw, 100)

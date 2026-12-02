@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tabby Pro">
+<meta name="theme-color" content="#000000">
+<title>Tabby Pro</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<!--
+  Tabby Pro on an iPhone, held sideways like StandBy. Served by phone/server.cjs, which streams the data (/stream).
+  Swipe left and right between the screens. The clock and the month need nothing from the Mac; the agenda reads the calendar.
+-->
+<style>
+  :root{
+    --bg:#000;--ink:#fff;--dim:#8e8e93;--faint:#3a3a3c;--red:#ff453a;--orange:#ff9f0a;--amber:#ffb224;
+    /* One unit that fits the screen held sideways: the page is designed on a 216 x 100 grid (iPhone 13 is 844 x 390). */
+    --u:min(1dvh,calc(100vw / 216));
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Arial,sans-serif;
+  }
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--font);
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overflow:hidden;overscroll-behavior:none}
+  #pages{position:fixed;inset:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;
+    -webkit-overflow-scrolling:touch}
+  #pages::-webkit-scrollbar{display:none}
+  /* The board (lcd.html, 1920 x 462) in one frame behind the pages, moved and scaled to show the part a Claude page asks for.
+     The clock pages are opaque and slide over it; the Claude pages are see-through windows onto it. */
+  #hud{position:fixed;left:0;top:0;width:1920px;height:462px;border:0;transform-origin:0 0;pointer-events:none;background:#000}
+  #pages{z-index:1}
+  .page:not(.claude){background:var(--bg)}
+  .page.hidden{display:none}
+  .page{flex:0 0 100vw;height:100dvh;scroll-snap-align:center;scroll-snap-stop:always;box-sizing:border-box;
+    padding:calc(var(--u)*4) max(calc(var(--u)*6),env(safe-area-inset-right)) calc(var(--u)*4) max(calc(var(--u)*6),env(safe-area-inset-left));
+    display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*10)}
+
+  /* Page dots: shown for a moment after a swipe or a tap, then gone so the screen stays clean. */
+  #dots{z-index:2;position:fixed;left:50%;bottom:max(calc(var(--u)*2.5),env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:calc(var(--u)*1.6);
+    opacity:0;transition:opacity .5s;pointer-events:none}
+  #dots.on{opacity:1}
+  #dots i{width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;background:var(--faint)}
+  #dots i.on{background:var(--ink)}
+  /* A small red dot when the Mac stops answering. */
+  #link{z-index:2;position:fixed;top:max(calc(var(--u)*3),env(safe-area-inset-top));right:max(calc(var(--u)*3),env(safe-area-inset-right));
+    width:calc(var(--u)*1.4);height:calc(var(--u)*1.4);border-radius:50%;background:var(--red);display:none}
+  body.offline #link{display:block}
+
+  /* 1. StandBy: an analog clock and the month. */
+  #analog{height:calc(var(--u)*88);aspect-ratio:1}
+  #analog svg{width:100%;height:100%;display:block}
+  .month{width:calc(var(--u)*92)}
+  .month h2{margin:0 0 calc(var(--u)*3) calc(var(--u)*1);font-size:calc(var(--u)*7);font-weight:700;letter-spacing:.02em;color:var(--red);text-transform:uppercase}
+  .month table{width:100%;border-collapse:collapse;table-layout:fixed}
+  .month th{font-size:calc(var(--u)*5.4);font-weight:600;color:var(--dim);padding-bottom:calc(var(--u)*1.5)}
+  .month td{text-align:center;font-size:calc(var(--u)*6.6);font-weight:600;height:calc(var(--u)*10.6);font-variant-numeric:tabular-nums}
+  .month td.we{color:var(--dim)}
+  .month td.today span{display:inline-grid;place-items:center;width:calc(var(--u)*9.6);height:calc(var(--u)*9.6);border-radius:50%;background:var(--red);color:#fff}
+
+  /* 2. The time, big, with the date. */
+  .digital{flex-direction:column;gap:0}
+  #dtime{font-size:calc(var(--u)*58);font-weight:600;line-height:.9;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  #dtime b{font-weight:600;color:var(--dim);position:relative;top:-.06em;margin:0 .02em}
+  #ddate{font-size:calc(var(--u)*9);font-weight:700;margin-top:calc(var(--u)*4)}
+  #ddate .wd{color:var(--red)}
+  #ddate .md{color:var(--dim)}
+
+  /* 3. Today: the next meeting with a countdown, and what else is on. */
+  .agenda{justify-content:space-between}
+  .next{flex:0 0 calc(var(--u)*96)}
+  .label{font-size:calc(var(--u)*4.4);font-weight:700;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+  #ncount{font-size:calc(var(--u)*30);font-weight:700;line-height:1;margin:calc(var(--u)*2) 0;font-variant-numeric:tabular-nums}
+  #ncount.soon{color:var(--amber)}
+  #ntitle{font-size:calc(var(--u)*7);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #nmeta{font-size:calc(var(--u)*5);color:var(--dim);margin-top:calc(var(--u)*1.5)}
+  .list{flex:1;min-width:0;display:flex;flex-direction:column;gap:calc(var(--u)*2.6)}
+  .ev{display:flex;gap:calc(var(--u)*3);align-items:baseline;font-size:calc(var(--u)*5.4)}
+  .ev time{flex:0 0 calc(var(--u)*24);color:var(--dim);font-variant-numeric:tabular-nums}
+  .ev span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev.past{opacity:.35}
+  .ev.now span{color:var(--amber)}
+  #empty{font-size:calc(var(--u)*7);color:var(--dim)}
+
+  /* Until the screen is kept on, a quiet line asks for one tap (iOS only grants it after a touch). */
+  #awake{z-index:2;position:fixed;left:50%;top:max(calc(var(--u)*3),env(safe-area-inset-top));transform:translateX(-50%);font-size:calc(var(--u)*3.6);
+    color:var(--dim);letter-spacing:.06em;display:none}
+  body.sleepy #awake{display:block}
+
+  /* Held upright: ask to turn it. */
+  #turn{z-index:3;display:none;position:fixed;inset:0;background:var(--bg);place-items:center;text-align:center;color:var(--dim);font-size:18px;padding:24px}
+  @media (orientation:portrait){#turn{display:grid}}
+</style>
+</head>
+<body>
+<iframe id="hud" title="Claude Code board" src="/lcd?phone=1&viewEvery=0&views=review,sprint"></iframe>
+<div id="pages">
+  <section class="page standby" data-name="standby">
+    <div id="analog"></div>
+    <div class="month" id="month"></div>
+  </section>
+  <section class="page digital" data-name="digital">
+    <div id="dtime"></div>
+    <div id="ddate"></div>
+  </section>
+  <section class="page agenda" data-name="agenda">
+    <div class="next">
+      <div class="label" id="nlabel">Next</div>
+      <div id="ncount">--</div>
+      <div id="ntitle"></div>
+      <div id="nmeta"></div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+  <!-- Claude pages: each shows part of the board (x from, x to, on the 1920 wide page) and one of its views. -->
+  <section class="page claude" data-name="agent" data-crop="0,1200"></section>
+  <section class="page claude" data-name="you" data-crop="1200,1920"></section>
+  <section class="page claude" data-name="review-wait" data-view="review" data-crop="0,960"></section>
+  <section class="page claude" data-name="review-mine" data-view="review" data-crop="960,1920"></section>
+  <section class="page claude" data-name="sprint-ring" data-view="sprint" data-crop="0,960"></section>
+  <section class="page claude" data-name="sprint-stats" data-view="sprint" data-crop="960,1920"></section>
+</div>
+<div id="dots"></div>
+<div id="link"></div>
+<div id="awake">Tap once to keep the screen on</div>
+<div id="turn">Turn the phone on its side.</div>
+
+<script>
+'use strict'
+const params = new URLSearchParams(location.search)
+const LANG = params.get('lang') || navigator.language || 'en'
+const $ = (id) => document.getElementById(id)
+
+// ---- Pages: swipe between them; the one you left it on is remembered on this phone. ----
+const pages = $('pages')
+const sections = [...pages.children]
+const shownPages = () => sections.filter((x) => !x.classList.contains('hidden'))
+let dotsTimer
+function showDots() {
+  $('dots').classList.add('on')
+  clearTimeout(dotsTimer)
+  dotsTimer = setTimeout(() => $('dots').classList.remove('on'), 2000)
+}
+function drawDots() { $('dots').innerHTML = shownPages().map(() => '<i></i>').join('') }
+const position = () => pages.scrollLeft / Math.max(1, pages.clientWidth)
+const current = () => shownPages()[Math.round(position())]
+function markDots() {
+  const i = Math.round(position())
+  ;[...$('dots').children].forEach((d, n) => d.classList.toggle('on', n === i))
+  try { localStorage.setItem('tabby.page', current()?.dataset.name ?? '') } catch {}
+}
+function goTo(name, smooth = true) {
+  const i = shownPages().findIndex((x) => x.dataset.name === name)
+  if (i < 0) return
+  auto = true // a move made here, not by a finger
+  pages.scrollTo({ left: i * pages.clientWidth, behavior: smooth ? 'smooth' : 'instant' })
+}
+pages.addEventListener('scroll', () => { markDots(); showDots(); placeHud() }, { passive: true })
+document.addEventListener('click', showDots)
+function restorePage() {
+  let name = params.get('page')
+  try { name = name || localStorage.getItem('tabby.page') } catch {}
+  goTo(shownPages().some((x) => x.dataset.name === name) ? name : 'standby', false)
+  markDots()
+  placeHud()
+}
+// Turning the phone, or a page appearing or going, changes where each page is: stay on the same one.
+let lastName = 'standby'
+pages.addEventListener('scroll', () => { lastName = current()?.dataset.name ?? lastName }, { passive: true })
+addEventListener('resize', () => { goTo(lastName, false); placeHud() })
+
+// ---- Keep the screen on while this is open (Safari 16.4+; in a Home Screen web app, iOS 18.4+). ----
+// iOS may refuse the request until the page has been touched, and drops the lock whenever the page is hidden, so ask again on
+// every touch and every return, and show a quiet hint while there is none. Low Power Mode refuses it outright.
+let lock = null
+const noWakeLock = !('wakeLock' in navigator)
+function markAwake() {
+  document.body.classList.toggle('sleepy', !lock)
+  if (noWakeLock) $('awake').textContent = 'This iOS cannot keep the screen on: set Auto-Lock to Never'
+}
+async function keepAwake() {
+  if (noWakeLock || lock || document.visibilityState !== 'visible') return markAwake()
+  try {
+    lock = await navigator.wakeLock.request('screen')
+    lock.addEventListener('release', () => { lock = null; markAwake() })
+  } catch {}
+  markAwake()
+}
+document.addEventListener('visibilitychange', keepAwake)
+document.addEventListener('touchend', keepAwake, { passive: true })
+document.addEventListener('click', keepAwake)
+keepAwake()
+
+// ---- 1. The analog clock. ----
+;(function drawFace() {
+  const ns = 'http://www.w3.org/2000/svg'
+  let s = `<svg viewBox="-100 -100 200 200" xmlns="${ns}">`
+  for (let i = 0; i < 60; i++) {
+    const a = i * 6 * Math.PI / 180, hour = i % 5 === 0
+    const r1 = hour ? 86 : 88, r2 = 95
+    s += `<line x1="${(Math.sin(a) * r1).toFixed(2)}" y1="${(-Math.cos(a) * r1).toFixed(2)}" x2="${(Math.sin(a) * r2).toFixed(2)}" y2="${(-Math.cos(a) * r2).toFixed(2)}" stroke="${hour ? '#fff' : '#636366'}" stroke-width="${hour ? 2.4 : 1.4}" stroke-linecap="round"/>`
+  }
+  for (let h = 1; h <= 12; h++) {
+    const a = h * 30 * Math.PI / 180
+    s += `<text x="${(Math.sin(a) * 71).toFixed(2)}" y="${(-Math.cos(a) * 71 + 8).toFixed(2)}" text-anchor="middle" font-size="23" font-weight="600" fill="#fff" font-family="-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif">${h}</text>`
+  }
+  // Hour and minute hands: a thin stem from the centre, then the wide white bar, as on the iPhone's own clock.
+  s += `<g id="hh"><line x1="0" y1="0" x2="0" y2="-12" stroke="#fff" stroke-width="2.4"/><line x1="0" y1="-12" x2="0" y2="-48" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g>`
+  s += `<g id="mh"><line x1="0" y1="0" x2="0" y2="-12" stroke="#fff" stroke-width="2.4"/><line x1="0" y1="-12" x2="0" y2="-80" stroke="#fff" stroke-width="7" stroke-linecap="round"/></g>`
+  s += `<g id="sh"><line x1="0" y1="16" x2="0" y2="-90" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round"/></g>`
+  s += `<circle r="4.6" fill="#ff9f0a"/><circle r="2" fill="#000"/></svg>`
+  $('analog').innerHTML = s
+})()
+const hh = $('hh'), mh = $('mh'), sh = $('sh')
+function tickAnalog() {
+  const d = new Date()
+  const sec = d.getSeconds() + d.getMilliseconds() / 1000
+  const min = d.getMinutes() + sec / 60
+  const hr = (d.getHours() % 12) + min / 60
+  hh.setAttribute('transform', `rotate(${hr * 30})`)
+  mh.setAttribute('transform', `rotate(${min * 6})`)
+  sh.setAttribute('transform', `rotate(${sec * 6})`)
+}
+
+// ---- The month. ----
+function firstDayOfWeek() {
+  try {
+    const loc = new Intl.Locale(LANG)
+    const info = loc.getWeekInfo?.() ?? loc.weekInfo
+    if (info?.firstDay) return info.firstDay % 7 // 1 = Monday ... 7 = Sunday, made 0 = Sunday
+  } catch {}
+  return 1
+}
+const FIRST = firstDayOfWeek()
+let monthDrawn = ''
+function drawMonth() {
+  const now = new Date()
+  const key = now.toDateString()
+  if (key === monthDrawn) return
+  monthDrawn = key
+  const y = now.getFullYear(), m = now.getMonth()
+  const name = now.toLocaleString(LANG, { month: 'long' })
+  const heads = []
+  for (let i = 0; i < 7; i++) {
+    const day = new Date(2023, 0, 1 + ((FIRST + i) % 7)) // 1 January 2023 was a Sunday
+    heads.push(day.toLocaleString(LANG, { weekday: 'narrow' }))
+  }
+  const lead = (new Date(y, m, 1).getDay() - FIRST + 7) % 7
+  const days = new Date(y, m + 1, 0).getDate()
+  let html = `<h2>${name}</h2><table><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr><tr>`
+  for (let i = 0; i < lead; i++) html += '<td></td>'
+  for (let d = 1; d <= days; d++) {
+    const col = (lead + d - 1) % 7
+    const wd = (FIRST + col) % 7
+    const cls = [wd === 0 || wd === 6 ? 'we' : '', d === now.getDate() ? 'today' : ''].filter(Boolean).join(' ')
+    html += `<td class="${cls}"><span>${d}</span></td>`
+    if (col === 6 && d < days) html += '</tr><tr>'
+  }
+  html += '</tr></table>'
+  $('month').innerHTML = html
+}
+
+// ---- 2. The time, big. ----
+const hour12 = new Intl.DateTimeFormat(LANG, { hour: 'numeric' }).resolvedOptions().hour12
+function tickDigital() {
+  const d = new Date()
+  let h = d.getHours()
+  if (hour12) h = h % 12 || 12
+  const time = `${hour12 ? h : String(h).padStart(2, '0')}<b>:</b>${String(d.getMinutes()).padStart(2, '0')}`
+  if ($('dtime').innerHTML !== time) $('dtime').innerHTML = time
+  const date = `<span class="wd">${d.toLocaleString(LANG, { weekday: 'long' })}</span> <span class="md">${d.toLocaleString(LANG, { day: 'numeric', month: 'long' })}</span>`
+  if ($('ddate').innerHTML !== date) $('ddate').innerHTML = date
+}
+
+// ---- 3. Today's agenda, from the Mac's calendar.json. ----
+let calendar = null
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const hm = (t) => new Date(t).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })
+function countdown(ms) {
+  const m = Math.max(0, Math.round(ms / 60000))
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+}
+function paintAgenda() {
+  const now = Date.now()
+  // A file the Mac has not refreshed for 12 hours is old news.
+  const fresh = calendar && now - (calendar.at ?? 0) < 12 * 3600 * 1000
+  const events = (fresh ? calendar.events ?? [] : []).filter((e) => !e.allDay)
+    .map((e) => ({ ...e, s: Date.parse(e.start), e: Date.parse(e.end) }))
+    .filter((e) => new Date(e.s).toDateString() === new Date(now).toDateString())
+    .sort((a, b) => a.s - b.s)
+  const live = events.find((e) => e.s <= now && now < e.e)
+  const next = events.find((e) => e.s > now)
+  const shown = live ?? next
+  if (!fresh) {
+    $('nlabel').textContent = 'Calendar'
+    $('ncount').textContent = '--'
+    $('ncount').className = ''
+    $('ntitle').textContent = 'No calendar from the Mac'
+    $('nmeta').textContent = ''
+  } else if (!shown) {
+    $('nlabel').textContent = 'Next'
+    $('ncount').textContent = 'Free'
+    $('ncount').className = ''
+    $('ntitle').textContent = 'No more meetings today'
+    $('nmeta').textContent = ''
+  } else {
+    $('nlabel').textContent = live ? 'Now · ends in' : 'Next · starts in'
+    $('ncount').textContent = countdown(live ? live.e - now : shown.s - now)
+    $('ncount').className = live || shown.s - now <= 10 * 60000 ? 'soon' : ''
+    $('ntitle').textContent = shown.title || 'Meeting'
+    $('nmeta').textContent = [`${hm(shown.s)} – ${hm(shown.e)}`, shown.people ? `${shown.people} people` : '', shown.video ? 'video' : ''].filter(Boolean).join(' · ')
+  }
+  $('list').innerHTML = events.length
+    ? events.slice(-7).map((e) => `<div class="ev ${e.e <= now ? 'past' : ''} ${e === live ? 'now' : ''}"><time>${hm(e.s)}</time><span>${esc(e.title || 'Meeting')}</span></div>`).join('')
+    : `<div id="empty">${fresh ? 'Nothing on today' : ''}</div>`
+}
+
+// ---- The board, in its frame. ----
+const hud = $('hud')
+const board = () => { try { return hud.contentWindow } catch { return null } }
+let hudView // the view the frame shows: undefined until set, null for the board itself
+/** Move and scale the frame to show what the page in view asks for. Between two parts of the same view it pans with the finger. */
+function camera(section) {
+  const [x0, x1] = (section?.dataset.crop ?? '0,1920').split(',').map(Number)
+  const w = innerWidth, h = innerHeight
+  const scale = Math.min(w / (x1 - x0), h / 462)
+  return { x: (w - (x1 - x0) * scale) / 2 - x0 * scale, y: (h - 462 * scale) / 2, scale, view: section?.dataset.view ?? null }
+}
+function placeHud() {
+  const list = shownPages()
+  const p = Math.max(0, Math.min(list.length - 1, position()))
+  const a = list[Math.floor(p)], b = list[Math.ceil(p)] ?? a
+  const f = p - Math.floor(p)
+  // Panning only makes sense between two Claude pages of the same view; otherwise the nearer Claude page decides.
+  let cam
+  if (a?.classList.contains('claude') && b?.classList.contains('claude') && (a.dataset.view ?? '') === (b.dataset.view ?? '')) {
+    const ca = camera(a), cb = camera(b)
+    cam = { x: ca.x + (cb.x - ca.x) * f, y: ca.y + (cb.y - ca.y) * f, scale: ca.scale + (cb.scale - ca.scale) * f, view: ca.view }
+  } else {
+    const near = f < 0.5 ? a : b
+    const claude = near?.classList.contains('claude') ? near : [a, b].find((x) => x?.classList.contains('claude'))
+    if (!claude) return
+    cam = camera(claude)
+  }
+  hud.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`
+  if (cam.view !== hudView) {
+    const w = board()
+    if (w?.tabbyView) { w.tabbyView(cam.view); hudView = cam.view }
+  }
+}
+
+// A Claude page whose view has nothing to show (no GitHub, no Notion) is left out.
+function hideEmpty() {
+  const w = board()
+  if (!w?.tabbyReady) return
+  let changed = false
+  for (const x of sections) {
+    const view = x.dataset.view
+    if (!view) continue
+    const hide = !w.tabbyReady(view)
+    if (hide !== x.classList.contains('hidden')) { x.classList.toggle('hidden', hide); changed = true }
+  }
+  if (changed) { drawDots(); goTo(lastName, false); markDots(); placeHud() }
+}
+
+// ---- The stream from the Mac: everything lcd.cjs tells the board. ----
+const last = new Map() // the latest of each, to fill the frame when it (re)loads
+function callBoard(fn, data) {
+  const w = board()
+  try { w?.[fn]?.(data) } catch {}
+}
+hud.addEventListener('load', () => {
+  hudView = undefined
+  setTimeout(() => {
+    for (const [fn, data] of last.values()) callBoard(fn, data)
+    hideEmpty()
+    placeHud()
+  }, 300)
+})
+let lastSeen = Date.now()
+// The Mac says which version of the pages it serves. When that changes (Tabby Pro was updated), load the new page: a Home Screen
+// web app is never reloaded by iOS on its own.
+let version = null
+function checkVersion(e) {
+  let v
+  try { v = JSON.parse(e.data)?.version } catch { return }
+  if (!v) return
+  if (version === null) version = v
+  else if (v !== version) location.reload()
+}
+function connect() {
+  const k = params.get('k')
+  const stream = new EventSource('/feed' + (k ? `?k=${encodeURIComponent(k)}` : ''))
+  stream.addEventListener('hello', (e) => { lastSeen = Date.now(); checkVersion(e) })
+  stream.addEventListener('ping', (e) => { lastSeen = Date.now(); checkVersion(e) })
+  stream.addEventListener('call', (e) => {
+    lastSeen = Date.now()
+    const { fn, data } = JSON.parse(e.data)
+    if (fn === 'endSession') last.delete(`setStatus:${data}`)
+    else last.set(fn === 'setStatus' ? `setStatus:${data?.session_id}` : fn, [fn, data])
+    callBoard(fn, data)
+    if (fn === 'setCalendar') { calendar = data; paintAgenda() }
+    if (fn === 'setPulls' || fn === 'setSprint') setTimeout(hideEmpty, 500)
+  })
+  stream.onopen = () => { lastSeen = Date.now() }
+}
+connect()
+// Pings come every 15 seconds; with none for 40, say so with the red dot. EventSource reconnects by itself.
+setInterval(() => document.body.classList.toggle('offline', Date.now() - lastSeen > 40000), 5000)
+
+// ---- Switch by itself: the board while Claude works or waits, the clock when all is quiet. ----
+// A question brings up "you" at once. With nothing working or waiting for two minutes, back to StandBy; work brings the board
+// back. A swipe of yours is left alone for three minutes (a new question still wins).
+const QUIET_MS = 2 * 60000, HANDS_OFF_MS = 3 * 60000
+let auto = false, handsOffUntil = 0, lastBusy = 0, wasWaiting = false
+pages.addEventListener('touchstart', () => { auto = false }, { passive: true })
+pages.addEventListener('scroll', () => { if (!auto) handsOffUntil = Date.now() + HANDS_OFF_MS }, { passive: true })
+setInterval(() => {
+  const act = board()?.tabbyActivity?.()
+  if (!act) return
+  const now = Date.now()
+  const busy = act.working || act.waiting
+  if (busy) lastBusy = now
+  const onClaude = current()?.classList.contains('claude')
+  if (act.waiting && !wasWaiting) goTo('you')
+  else if (now < handsOffUntil) { /* yours for now */ }
+  else if (busy && !onClaude) goTo(act.waiting ? 'you' : 'agent')
+  else if (!busy && onClaude && now - lastBusy > QUIET_MS) goTo('standby')
+  wasWaiting = act.waiting
+}, 2000)
+
+// ---- Run. ----
+function frame() { tickAnalog(); requestAnimationFrame(frame) }
+requestAnimationFrame(frame)
+function everySecond() { tickDigital(); drawMonth() }
+everySecond()
+setInterval(everySecond, 1000)
+setInterval(paintAgenda, 15000)
+paintAgenda()
+drawDots()
+restorePage()
+</script>
+</body>
+</html>

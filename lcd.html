@@ -344,7 +344,7 @@
     <div id="petbubble"></div>
     <div id="petflip"><div id="petimg"></div></div>
   </div>
-  <div id="empty">Waiting for a Claude Code session. Type /lot in one.</div>
+  <div id="empty">Waiting for a Claude Code session.</div>
 
   <div class="panel" id="left">
     <div id="title"></div>
@@ -625,6 +625,8 @@ function ago(ms) { const s = Math.round(ms / 1000); return s < 60 ? `${s}s ago` 
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 
+// How busy Claude is, for the phone page (see the end of this script).
+let activity = { sessions: 0, working: false, waiting: false }
 function render() {
   const now = Date.now()
   tickClock(now)
@@ -646,6 +648,7 @@ function render() {
   // for home at every gap. A question or a failure still stops him at once.
   if (mood === 'work') petWorkAt = now
   petMood = mood !== 'work' && mood !== 'ask' && mood !== 'error' && now - petWorkAt < 5000 ? 'work' : mood
+  activity = { sessions: items.length, working: petMood === 'work', waiting: kinds.has('ask') }
   if (items.length === 0) return
 
   // The one to look at. Sessions waiting for you (longest first) and sessions at work take turns,
@@ -856,7 +859,7 @@ window.setLocked = on => {
 }
 // With no Claude Code session, the board has nothing to show, so the screen rests on a home view instead: the dial (clock,
 // weather, meeting, reviews, sprint), or the flip clock without the dial's artwork. The other views still take their turns over
-// it, and the board comes back the moment a session starts. The empty board's "Type /lot" shows only with both turned off.
+// it, and the board comes back the moment a session starts. The empty board's waiting message shows only with both turned off.
 const idle = () => document.body.classList.contains('none')
 function home() {
   if (!idle()) return null
@@ -1429,6 +1432,16 @@ stream.onmessage = m => {
 }
 setInterval(render, 250)
 render()
+
+// ---- On an iPhone ----------------------------------------------------------------------------
+// phone/index.html shows this page in a frame, a part at a time (?phone=1). It picks the view with tabbyView(name) (null is the
+// board), skips views with nothing to show (tabbyReady), and asks tabbyActivity() whether Claude is busy, to switch between the
+// board and its clock by itself.
+if (Q.get('phone')) {
+  window.tabbyView = name => showView(name)
+  window.tabbyReady = name => !!READY[name]?.()
+  window.tabbyActivity = () => activity
+}
 </script>
 </body>
 </html>
