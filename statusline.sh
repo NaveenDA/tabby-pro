@@ -6,7 +6,7 @@
 # prompt cache, pull request.
 #
 # It does two things:
-#   1. Posts that JSON to the Tabby Pro feed (lcd.cjs) on this Mac, port 47323.
+#   1. Posts that JSON to the Tabby Pro screen (tabby-native) on this Mac, port 47323.
 #      Fire and forget: if the feed is not running the post fails at once and nothing is shown.
 #      Nothing leaves this machine.
 #   2. Prints one short line for the terminal: model, context used, cost.

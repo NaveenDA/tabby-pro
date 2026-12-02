@@ -1,7 +1,7 @@
 //! The Trofeo Vision 9.16 (USB 0416:5408) driven directly, without trcc. The protocol is trcc's LyLcd
 //! (trcc/adapters/device/ly_lcd.py, read from the vendor's USBLCDNEW.dll):
 //!
-//! - Handshake: write 2048 bytes (02 FF 00 00 00 00 00 00 01, then zeros) to endpoint 0x01, read 512 from 0x81;
+//! - Handshake: write 2048 bytes (02 FF 00 00 00 00 00 00 01, then zeros) to the bulk OUT endpoint, read 512 from 0x81;
 //!   the reply starts 03 FF and has 1 at byte 8.
 //! - A frame: the JPEG cut into 512-byte chunks, each a 16-byte header (01 FF, total size u32, chunk length u16,
 //!   01, chunk count u16, chunk index u16) and 496 bytes of data; the chunk count padded to a multiple of 4; written
@@ -69,7 +69,7 @@ fn open() -> Result<Open, String> {
         .find(|d| d.vendor_id() == VID && d.product_id() == PID)
         .ok_or("the screen is not plugged in")?;
     let device = info.open().wait().map_err(|e| format!("open: {e}"))?;
-    let iface = device.detach_and_claim_interface(0).wait().map_err(|e| format!("claim (is trcc running?): {e}"))?;
+    let iface = device.detach_and_claim_interface(0).wait().map_err(|e| format!("claim (is another program holding the screen?): {e}"))?;
     // The OUT endpoint is the interface's own bulk OUT one (0x09 on this panel), as trcc finds it; 0x01 if none is listed.
     let ep_out = iface
         .descriptor()

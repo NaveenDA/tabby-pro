@@ -27,7 +27,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 mkdir -p "$app/Contents/Resources"
-# The app icon (made by menubar/make-icon.cjs); Finder, Raycast and the Dock show it.
+# The app icon; Finder, Raycast and the Dock show it.
 cp "$here/TabbyPro.icns" "$app/Contents/Resources/TabbyPro.icns"
 # A fixed signing identity, so macOS remembers the permissions you grant (Calendar, login item) across rebuilds. An ad hoc
 # signature changes with every build, and macOS then asks again each time. The certificate is a self-signed one in the login

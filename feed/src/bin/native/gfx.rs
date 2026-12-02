@@ -322,27 +322,6 @@ impl Canvas {
         self.pm.draw_pixmap(0, 0, img.as_ref(), &p, t, None);
     }
 
-    /// Paint `c` through an image's alpha (the pet: its frames are masks that take the colour of its state).
-    /// `transform` acts in the image's own box (0..w, 0..h) before it is placed, for a squash or a tilt.
-    pub fn mask_image(&mut self, img: &Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba, flip: bool, transform: Transform) {
-        let pad = (w.max(h) / 2.0).ceil();
-        let (lx, ly) = ((x - pad).floor(), (y - pad).floor());
-        let (lw, lh) = ((w + 2.0 * pad).ceil() as u32 + 1, (h + 2.0 * pad).ceil() as u32 + 1);
-        let mut t = Transform::from_scale(w / img.width() as f32, h / img.height() as f32);
-        if flip {
-            t = t.post_concat(Transform::from_row(-1.0, 0.0, 0.0, 1.0, w, 0.0));
-        }
-        t = t.post_concat(transform).post_translate(x - lx, y - ly);
-        // The image as a shader over a small layer, then its alpha painted here in `c`.
-        let mut layer = Pixmap::new(lw, lh).expect("mask layer");
-        let pattern = tiny_skia::Pattern::new(img.as_ref(), SpreadMode::Pad, tiny_skia::FilterQuality::Bilinear, 1.0, t);
-        if let Some(rect) = Rect::from_xywh(0.0, 0.0, lw as f32, lh as f32) {
-            let p = Paint { shader: pattern, anti_alias: true, ..Default::default() };
-            layer.fill_rect(rect, &p, Transform::identity(), None);
-        }
-        let alpha: Vec<u8> = layer.data().chunks_exact(4).map(|p| p[3]).collect();
-        self.blend_alpha(lx as i32, ly as i32, lw, lh, &alpha, c);
-    }
 
     /// Mix another picture over this one: `t` = 0 keeps this, 1 gives the other (a view fading in).
     pub fn mix(&mut self, other: &Canvas, t: f32) {

@@ -1,5 +1,5 @@
 //! Everything the screen knows, filled in by the sources (sources.rs) and read by the views. The logic that decides what a
-//! session is doing is lcd.html's, as plain functions with tests.
+//! session is doing is here, as plain functions with tests.
 
 use std::collections::HashMap;
 
@@ -106,7 +106,6 @@ pub struct Limit {
 pub struct Show {
     pub views: HashMap<String, bool>,
     pub tiles: HashMap<String, bool>,
-    pub pet: bool,
     pub meeting_alert: bool,
     pub only: Option<String>,
     /// false: session titles and file names are blurred.
@@ -115,7 +114,7 @@ pub struct Show {
 
 impl Default for Show {
     fn default() -> Self {
-        Show { views: HashMap::new(), tiles: HashMap::new(), pet: true, meeting_alert: true, only: None, names: true }
+        Show { views: HashMap::new(), tiles: HashMap::new(), meeting_alert: true, only: None, names: true }
     }
 }
 
@@ -127,7 +126,6 @@ impl Show {
         Show {
             views: flags("views"),
             tiles: flags("tiles"),
-            pet: v.get("pet").and_then(Value::as_bool) != Some(false),
             meeting_alert: v.get("meetingAlert").and_then(Value::as_bool) != Some(false),
             only: v.get("only").and_then(Value::as_str).map(str::to_string),
             names: v.get("names").and_then(Value::as_bool) != Some(false),
@@ -249,7 +247,7 @@ pub struct SessionState {
     pub turn_since: f64,
 }
 
-/// What a session is doing now: lcd.html's stateOf.
+/// What a session is doing now.
 pub fn state_of(s: &Session, now: f64) -> SessionState {
     let last = s.entries.last();
     // Your turn: the model asked and is held until you answer (a "you" row still open). Done: the answer is ready.

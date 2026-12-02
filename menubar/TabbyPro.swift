@@ -1,10 +1,10 @@
-// A menu bar app that starts and stops the bar screen feed (node lcd.cjs) and can open at login.
+// A menu bar app that starts and stops the bar screen (feed/target/release/tabby-native) and can open at login.
 // Build it with ./build.sh. It has no window and no Dock icon, only the menu bar item.
 import Cocoa
 import IOKit
 import ServiceManagement
 
-/// Is the screen (the Trofeo Vision, USB 0416:5408) plugged in? Asked of IOKit, so it needs neither the driver nor the feed.
+/// Is the screen (the Trofeo Vision, USB 0416:5408) plugged in? Asked of IOKit, so it works whether the screen program runs or not.
 func screenPlugged() -> Bool {
   guard let match = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary? else { return false }
   match["idVendor"] = 0x0416
@@ -102,8 +102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let toggleItem = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "")
   let restartItem = NSMenuItem(title: "Restart screen", action: #selector(restart), keyEquivalent: "")
   let autoStartItem = NSMenuItem(title: "Start the screen when this app opens", action: #selector(toggleAutoStart), keyEquivalent: "")
-  // The Rust screen (feed/target/release/tabby-native) draws everything itself: no Node feed, no Chromium.
-  let rustItem = NSMenuItem(title: "Use the Rust screen (no Chromium)", action: #selector(toggleRust), keyEquivalent: "")
   let loginItem = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
   let cpuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let memItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -126,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let menu = NSMenu()
     menu.delegate = self
-    for entry in [toggleItem, restartItem, autoStartItem, rustItem, loginItem, quitStopItem] { entry.target = self }
+    for entry in [toggleItem, restartItem, autoStartItem, loginItem, quitStopItem] { entry.target = self }
     menu.addItem(cpuItem)
     menu.addItem(memItem)
     menu.addItem(netItem)
@@ -145,11 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let showParent = NSMenuItem(title: "Show on the screen", action: nil, keyEquivalent: "")
     showParent.submenu = buildShowMenu()
     menu.addItem(showParent)
-    menu.addItem(rustItem)
     menu.addItem(autoStartItem)
     menu.addItem(loginItem)
     menu.addItem(.separator())
-    // Two ways out. Quit and stop ends the feed and the driver too. Keeping the screen showing only makes sense with a screen
+    // Two ways out. Quit and stop ends the screen program too. Keeping the screen showing only makes sense with a screen
     // plugged in and the feed running, so that one is hidden otherwise.
     menu.addItem(quitStopItem)
     menu.addItem(quitKeepItem)
@@ -326,15 +323,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return p.terminationStatus
   }
 
-  /// Either screen: the HTML one (node lcd.cjs) or the Rust one (tabby-native). Only one ever runs.
-  static let feedPattern = "(^|/)node lcd\\.cjs$|(^|/)tabby-native$"
+  static let feedPattern = "(^|/)tabby-native$"
   func isRunning() -> Bool { shell("/usr/bin/pgrep", ["-f", AppDelegate.feedPattern]) == 0 }
-  var useRust: Bool { defaults.bool(forKey: "useRust") }
 
   func refresh() {
     var running = isRunning()
     let plugged = screenPlugged()
-    // No screen for two checks in a row (about 6 seconds): stop the feed and the driver, so nothing is drawn, sent or retried.
+    // No screen for two checks in a row (about 6 seconds): stop the feed, so nothing is drawn, sent or retried.
     // When the screen comes back, start again, but only if it was this that stopped them, never after a Stop from the menu.
     missingChecks = plugged ? 0 : missingChecks + 1
     if running && missingChecks >= 2 {
@@ -351,8 +346,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     toggleItem.isEnabled = plugged || running
     restartItem.isEnabled = running && plugged
     quitKeepItem.isHidden = !(plugged && running)
-    if running { stateItem.title += useRust ? " (Rust)" : " (HTML)" }
-    rustItem.state = useRust ? .on : .off
     autoStartItem.state = defaults.bool(forKey: "autoStart") ? .on : .off
     loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
   }
@@ -374,13 +367,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     // The node found when the app was built: a menu bar app does not get the PATH a terminal has.
     let node = Bundle.main.object(forInfoDictionaryKey: "TabbyProNode") as? String ?? "node"
-    if useRust {
-      // NODE: the Rust screen starts the work map server with it if nobody has. MAX_KBPS: gentle on the screen's firmware
-      // until a long run on the real screen says more is safe. DIRECT_USB: straight to the panel, no trcc.
-      p.arguments = ["-c", "cd '\(dir)' && NODE='\(node)' DIRECT_USB=1 MAX_KBPS=450 exec ./feed/target/release/tabby-native >> '\(log)' 2>&1"]
-    } else {
-      p.arguments = ["-c", "cd '\(dir)' && exec '\(node)' lcd.cjs >> '\(log)' 2>&1"]
-    }
+    // NODE: the screen starts the work map server with it if nobody has. MAX_KBPS: gentle on the screen's firmware until a
+    // long run on the real screen says more is safe.
+    p.arguments = ["-c", "cd '\(dir)' && NODE='\(node)' MAX_KBPS=450 exec ./feed/target/release/tabby-native >> '\(log)' 2>&1"]
     try? p.run()
   }
 
@@ -388,9 +377,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     _ = shell("/usr/bin/pkill", ["-f", AppDelegate.feedPattern])
     // The feed blanks the screen as it quits. Wait for it to finish (up to 5 seconds) before the rest is cleared.
     for _ in 0..<25 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
-    // Killed outright: told to quit while it retries a hung screen, trcc can crash in libusb (see restartDriver in lcd.cjs).
-    _ = shell("/usr/bin/pkill", ["-9", "-f", "trcc api"])
-    _ = shell("/usr/bin/pkill", ["-9", "-f", "trcc daemon"])
   }
 
   @objc func toggle() {
@@ -398,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh()
   }
 
-  /// Stop the feed and the driver, then quit: nothing of Tabby Pro is left running.
+  /// Stop the feed, then quit: nothing of Tabby Pro is left running.
   @objc func quitAndStop() {
     stop()
     NSApp.terminate(nil)
@@ -420,15 +406,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: log)) }
-
-  /// Switch between the HTML and the Rust screen. A running screen is swapped at once.
-  @objc func toggleRust() {
-    let wasRunning = isRunning()
-    if wasRunning { stop(); Thread.sleep(forTimeInterval: 1.0) }
-    defaults.set(!useRust, forKey: "useRust")
-    if wasRunning { start() }
-    refresh()
-  }
 
   @objc func toggleAutoStart() {
     defaults.set(!defaults.bool(forKey: "autoStart"), forKey: "autoStart")

@@ -24,15 +24,11 @@ pub struct Summary {
     pub focus: Option<usize>,
     pub waiting: usize,
     pub finished: usize,
-    /// The busiest state across the sessions, for the pet.
-    pub mood: Kind,
 }
 
 pub fn summary(state: &State, now: f64, pin: &str) -> Summary {
     let mut items: Vec<Item> = state.sessions.values().map(|s| Item { session: s.clone(), st: state_of(s, now) }).collect();
     items.sort_by(|a, b| a.session.id.cmp(&b.session.id));
-    let has = |k: Kind| items.iter().any(|x| x.st.kind == k);
-    let mood = [Kind::Ask, Kind::Error, Kind::Work, Kind::Done, Kind::Ready].into_iter().find(|&k| has(k)).unwrap_or(Kind::Idle);
     // The one to look at: sessions waiting for you (longest first) and sessions at work take turns; with neither, the latest.
     let mut waiting: Vec<usize> = (0..items.len()).filter(|&i| items[i].st.kind == Kind::Ask).collect();
     waiting.sort_by(|&a, &b| items[a].st.turn_since.total_cmp(&items[b].st.turn_since));
@@ -47,7 +43,7 @@ pub fn summary(state: &State, now: f64, pin: &str) -> Summary {
         n => Some(candidates[((now / ROTATE_MS).floor() as usize) % n]),
     });
     let finished = items.iter().filter(|x| x.st.kind == Kind::Done).count();
-    Summary { waiting: waiting.len(), finished, focus, mood, items }
+    Summary { waiting: waiting.len(), finished, focus, items }
 }
 
 fn kind_colour(k: Kind) -> Rgba {

@@ -1,4 +1,4 @@
-//! Which view is up: lcd.html's rules. Most of the time the board. Every viewEvery seconds one extra view comes up for
+//! Which view is up. Most of the time the board. Every viewEvery seconds one extra view comes up for
 //! viewFor seconds, in turn, skipping any with nothing to show. A waiting question always brings the board back. A locked
 //! Mac shows the flip clock. A meeting alert beats everything. With no session open, the screen rests on a home view.
 //! Times are in milliseconds; the host calls `tick` often.

@@ -1,5 +1,5 @@
 //! The side views that take their turn over the board: pull requests to review, the sprint, today's calendar, and the
-//! meeting alert. Positions and sizes are lcd.html's.
+//! meeting alert.
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Timelike};
 use serde_json::Value;

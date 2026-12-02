@@ -1,6 +1,6 @@
 # Tabby Pro
 
-Tabby Pro is a live attention board for Claude Code, shown on a small USB bar screen on your desk. The screen, the feed (`lcd.cjs`) and the menu bar app are all called Tabby Pro.
+Tabby Pro is a live attention board for Claude Code, shown on a small USB bar screen on your desk. The screen program (`tabby-native`, written in Rust) and the menu bar app are both called Tabby Pro.
 
 It answers one question at a glance: **what is Claude Code doing, and does any session need me?**
 
@@ -12,7 +12,6 @@ It answers one question at a glance: **what is Claude Code doing, and does any s
 
 - The **left** side is for the agent: the session in focus, its state, what it is doing right now, its last actions, and its cost and running time.
 - The **right** side is for you: how many sessions wait on you, the context window, your 5 hour and 7 day usage, and every session with a coloured state.
-- The **middle** is the live work map of tool calls, drawn bigger, with a radar sweep that turns while a session is working. The map comes from `work-map-live`, a local copy of [lot-map](https://github.com/alexeyw/lot-map) (MIT) with a small server added.
 
 | Dot | Meaning |
 | --- | --- |
@@ -27,16 +26,15 @@ It switches by itself. A session waiting on you takes the screen. Sessions that 
 
 ## What you need
 
-- A Thermalright Trofeo Vision 9.16 LCD (1920 x 462 over USB-C). It is not a monitor, so it needs no video port.
-- [trcc-linux](https://pypi.org/project/trcc-linux/) (`pipx install trcc-linux`, plus `brew install p7zip ffmpeg` on a Mac). It talks to the screen.
-- Node 22 or later.
-- The work map server running, which you start with `/lot` in a Claude Code session (the `work-map-live` plugin, port 47321).
+- A Thermalright Trofeo Vision 9.16 LCD (1920 x 462 over USB-C). It is not a monitor, so it needs no video port. Tabby Pro talks to it over USB itself; no vendor app or driver is needed.
+- Rust (to build), `gh` (for the review view), and `ffmpeg` (once, for the dial's artwork).
+- The work map server, which you start with `/lot` in a Claude Code session (the `work-map-live` plugin, port 47321). Tabby Pro starts it with Node if it is not running.
 
 ## Set up
 
 ```bash
-npm install
-npx playwright install chromium   # only if you have no Playwright browser yet
+cd feed && cargo build --release
+menubar/build.sh            # the menu bar app, in /Applications
 ```
 
 Then add the status line, so each session reports its cost, context and usage. In `~/.claude/settings.json`:
@@ -53,76 +51,74 @@ The script posts each session's data to this machine only (port 47323) and print
 
 ## Run
 
+Start it from the menu bar app, or by hand:
+
 ```bash
-node lcd.cjs              # keep the screen up to date
-node lcd.cjs --preview    # write a few pictures to the temp folder and exit
+feed/target/release/tabby-native                               # keep the screen up to date
+feed/target/release/tabby-native --preview review /tmp/r.png   # draw one view to a picture and exit
 ```
 
-It starts the local trcc API on port 8765 if that is not running, and sends about 12 pictures a second.
+`--preview` takes `board`, `flip`, `dial`, `review`, `sprint`, `calendar` or `meet`. `PREVIEW_WAIT` is how many seconds it gathers data first (4), and `PREVIEW_PULLS=<file>` draws pull request data from a file instead of GitHub.
 
 Options (environment variables):
 
 | Variable | What it does | Default |
 | --- | --- | --- |
 | `PIN` | Show one session, by part of its name, instead of choosing | none |
-| `FPS` | Pictures a second | 12 |
-| `VIEWS` | The extra views that fade in over the board, in turn: `dial`, `flip`, `review` | `dial,flip,review` |
+| `FPS` | Pictures a second while something moves (a fade, a flip) | 20 |
+| `AMBIENT_FPS` | Pictures a second for small motion (pulsing dots, the dial) | 8 |
+| `MAX_KBPS` | Most kilobytes a second sent to the screen; the menu bar app uses 450 | 700 |
+| `JPEG_QUALITY` | Picture quality, 1 to 100 | 70 |
+| `VIEWS` | The extra views that fade in over the board, in turn | `dial,flip,calendar,review,sprint` |
 | `VIEW_EVERY` | Seconds from one extra view to the next; `0` turns them all off | 60 |
 | `VIEW_FOR` | Seconds each extra view stays up before it fades back to the board | 10 |
-| `PR_OWNER` | The GitHub organisation or user whose pull requests the review view counts (needs `gh` logged in) | none, so no review view |
-| `SHOW` | `dial`, `flip` or `review` keeps that view up, to look at it | off |
-| `DESIGN` | A whole different layout: `hud` (the main page), `lanes`, `board`, `orbs`, `cluster` or `matrix` (prototypes in `designs/`) | `hud` |
-| `DESIGN_TOUR` | Seconds per design: cycle through all of them, with the name shown top left | off |
-| `THEME` | Colours for the `hud` design: `hud`, `terminal`, `blueprint`, `neon`, `paper` or `minimal` (prototypes) | `hud` |
-| `THEME_TOUR` | Seconds per theme: cycle through all themes, with the name shown top left | off |
-| `RAIN` | `1` turns on a falling-code background | off |
-| `TRCC_DEVICE` | USB id of the screen | `0416:5408` |
-| `API_PORT` | Port of the trcc API | 8765 |
+| `SHOW` | Keep one view up, to look at it | off |
+| `PR_OWNER` | The GitHub organisation or user whose pull requests the review view counts | `prOwner` in `config.local.json` |
 | `STATUS_PORT` | Port that `statusline.sh` posts to | 47323 |
 | `WORK_MAP_URL` | The work map server | `http://127.0.0.1:47321` |
 
+What the screen shows can also be changed while it runs, from the menu bar app, which writes `~/.config/tabby-pro/show.json`.
+
 ## The extra views
 
-Most of the time the screen shows the board. Every minute it fades to one extra view for ten seconds and fades back, taking them in turn, so each comes round every three minutes. A question waiting on you always wins: an extra view never covers one, and it fades out if one arrives.
+Most of the time the screen shows the board. Every minute it fades to one extra view for ten seconds and fades back, taking them in turn. A question waiting on you always wins: an extra view never covers one, and it fades out if one arrives. While the Mac is locked, the flip clock stays up.
 
-With no Claude Code session running, the board has nothing to show, so the screen rests on the CPU and memory dial instead (the flip clock if the dial's artwork is missing). The other views still take their turns over it, and the board comes back the moment a session starts. The empty board's "Type /lot" message appears only with both the dial and the flip clock turned off.
+With no Claude Code session running, the board has nothing to show, so the screen rests on the CPU and memory dial instead (the flip clock if the dial's artwork is missing). The other views still take their turns over it, and the board comes back the moment a session starts.
 
 - **Flip clock:** hours, minutes and seconds on split-flap tiles, with the date.
-- **Review queue:** how many pull requests wait for your review (amber when above zero), and your own open ones as a ring like the sprint dial. Each spoke is one pull request, as long as it has been open (square root of the days, so a very old one does not squash the rest), oldest first from the top. The mark at its tip is the stage: filled is ready to merge (approved), a ring is waiting for review, half filled is changes requested, a dashed ring is a draft, and a red badge means failing checks. Beside the ring, a row of marks per repository. Colour is the repository: name up to a few in `config.local.json` as `"prRepos": { "my-backend": { "label": "BACKEND", "colour": "#a98bff" } }`, or the two with the most open get violet and pink; the rest are grey. Never titles. Needs `gh` logged in and your organisation in `config.local.json`: `{ "prOwner": "your-org" }`. That file stays out of git. Without it this view is skipped.
-- **Calendar:** the next meeting with a countdown (amber in the last ten minutes and while you are in one), who and how many, what comes after it, and today as a strip with a marker for now, plus the agenda. In the ten minutes before a meeting it takes a slot of its own every minute. It reads `~/.cache/tabby-pro/calendar.json`: `{ "at": <ms since 1970>, "events": [ { "title": "Daily Huddle", "start": "2026-11-26T10:00:00Z", "end": "2026-11-26T10:30:00Z", "allDay": false, "people": 8, "video": true } ] }`. Anything can write that file, and whatever writes it decides which calendar is shown, so point it at your work calendar only. A file not refreshed for 12 hours is ignored. On a screen others can see, set `"calendar": { "showTitles": false }` in `config.local.json` to show "Meeting" instead of titles.
-- **Sprint:** the current Notion sprint: days left, how far through it you are, tasks done, points, urgent and bug tasks not done, and the tasks counted per status. Beside the count of tasks added since the sprint began, one small bar per sprint day shows how many were created that day (by Notion's created time, so a task moved in from an older sprint does not count). A GitHub or Notion mark in the bottom right corner says where each view's numbers come from. It finds the sprint whose "Sprint status" is Current, so it follows the board week to week with no change here. Needs a read-only Notion integration shared with the board. Put its token in `~/.config/tabby-pro/notion-token` (or `NOTION_TOKEN`), and the two database ids under `notion` in `config.local.json`: `{ "notion": { "sprintsId": "...", "tasksId": "...", "userId": "optional, to count your own tasks" } }`. Without them this view is skipped.
+- **Review queue:** how many pull requests wait for your review (amber when above zero), and your own open ones. Up to 12 open, they form a ring: each spoke is one pull request, as long as it has been open (square root of the days), oldest first from the top. Above 12, a strip by age replaces the ring (today to three months and more; the columns from two weeks on turn amber), with one bar per repository split by stage. The mark is the stage: filled is approved, a ring is waiting for review, half filled is changes requested, a dashed ring is a draft, and a red badge means failing checks. Colour is the repository: name up to a few in `config.local.json` as `"prRepos": { "my-backend": { "label": "BACKEND", "colour": "#a98bff" } }`, or the two with the most open get violet and pink; the rest are grey. Never titles. When nobody waits on your review, your own open pull requests take the whole width. Needs `gh` logged in and your organisation in `config.local.json`: `{ "prOwner": "your-org" }`. That file stays out of git. Without it this view is skipped.
+- **Calendar:** the next meeting with a countdown (amber in the last ten minutes and while you are in one), who and how many, what comes after it, and today as a strip with a marker for now, plus the agenda. Before a meeting an alert takes the screen at 10, 5 and 2 minutes and at the start. It reads `~/.cache/tabby-pro/calendar.json`: `{ "at": <ms since 1970>, "events": [ { "title": "Daily Huddle", "start": "2026-11-26T10:00:00Z", "end": "2026-11-26T10:30:00Z", "allDay": false, "people": 8, "video": true } ] }`. With `"calendar": { "apple": ["Work calendar name"] }` in `config.local.json`, those calendars in the Mac's Calendar are read into that file every 5 minutes (`calendar.swift`). A file not refreshed for 12 hours is ignored. On a screen others can see, set `"calendar": { "showTitles": false }` to show "Meeting" instead of titles.
+- **Sprint:** the current Notion sprint: days left, how far through it you are, tasks done, points, urgent and bug tasks not done, the tasks counted per status, and one small bar per sprint day for the tasks added that day. It finds the sprint whose "Sprint status" is Current, so it follows the board week to week. Needs a read-only Notion integration shared with the board: its token in `~/.config/tabby-pro/notion-token` (or `NOTION_TOKEN`), and the two database ids under `notion` in `config.local.json`: `{ "notion": { "sprintsId": "...", "tasksId": "...", "userId": "optional, to count your own tasks" } }`. Without a token it shows `~/.cache/tabby-pro/sprint.json` as it is.
 - **CPU and memory dial** (below).
 
-GitHub and Notion are fetched every 10 minutes (`pullsEvery`, `notion.every` in minutes). A little out of date is fine for a desk screen.
+GitHub and Notion are fetched every 10 minutes (`pullsEvery`, `notion.every` in minutes). A GitHub or Notion mark in the bottom right corner says where each view's numbers come from.
 
 ## The CPU and memory dial (optional)
 
-A dial with this Mac's CPU and memory use.
+A dial with this Mac's CPU and memory use. Its artwork is a theme shared by someone else, so it is not in this repo. To turn it on, put two files in `~/.cache/tabby-pro/`:
 
-The dial's artwork is a theme shared by someone else, so it is not in this repo. To turn it on, put two files in `~/.cache/tabby-pro/`:
+- `dial.webm`: the theme's video, 1920 x 462. Tabby Pro cuts it into pictures once with ffmpeg (`dial-frames/`).
+- `dial-mask.png`: the theme's overlay picture (the lines and the CPU and MEM words), drawn from the left edge plus 320 pixels.
 
-- `dial.webm`: the theme's video, 1920 x 462, in a format the browser plays. From an mp4: `ffmpeg -i dial.mp4 -an -c:v libvpx-vp9 -b:v 0 -crf 30 -pix_fmt yuv420p dial.webm`
-- `dial-mask.png`: the theme's overlay picture (the lines and the CPU and MEM words), drawn from the left edge plus 320 pixels
+Without them there is no dial, and nothing else changes.
 
-Without them there is no dial, and nothing else changes. The numbers are drawn by the page, in the same place as the theme draws its own.
-
-**Weather.** `config.local.json` takes `"weather": { "lat": 51.5, "lon": -0.12, "name": "London", "auto": true }`. With `auto` the feed finds the city from this Mac's network address on every pull (every 20 minutes), so the tile follows you, and the configured place is the fallback. Weather.app has no API, so this stands in for it. The readings come from Open-Meteo.
+**Weather.** `config.local.json` takes `"weather": { "lat": 51.5, "lon": -0.12, "name": "London", "auto": true }`. With `auto` the city is found from this Mac's network address on every pull (every 20 minutes), and the configured place is the fallback. The readings come from Open-Meteo.
 
 ## How it works
 
-1. `lcd.cjs` opens `lcd.html` in a headless browser at the work map server's own address. That way the page can use the server's live stream and its `map.js` drawing code, and the work map plugin itself is not changed.
-2. About 12 times a second it takes a picture of the page and sends it to the screen through the local trcc API.
-3. `statusline.sh` runs inside every Claude Code session. It posts that session's data (cost, context, limits, cache, pull request) to a small receiver in `lcd.cjs`, which hands it to the page.
+1. `tabby-native` gathers the data: the work map's live stream, the status lines on port 47323, CPU and memory from macOS, `gh`, Notion, Open-Meteo, the calendar file and the lock state.
+2. It draws each view in Rust (tiny-skia, with Menlo, DIN Alternate and Helvetica Neue from macOS), up to 20 pictures a second during fades and flips, 8 for small motion and one a second otherwise.
+3. It sends each picture to the screen over USB (`feed/src/usb.rs`): a handshake, then the JPEG in 512-byte chunks and an acknowledgement. The last picture is resent every 150 ms, or the screen goes back to its logo. Pictures are turned 180 degrees, as the panel is mounted.
 
-Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so about 12 a second. The screen shows plain pictures, so there is no touch and nothing to click.
+Measured on a Mac with the real screen: about 70 MB of memory and 7% CPU, acknowledgements within a few milliseconds. The screen's firmware hung at about 1 MB/s with the vendor's driver, so `MAX_KBPS` keeps it under that.
 
 ## Day to day
 
-- **Menu bar app (`menubar/build.sh`, installs `/Applications/Tabby Pro.app`):** a still screen-cat icon. It watches for the screen on USB: with none plugged in it stops the feed and the driver, so nothing is drawn, sent or retried, and starts them again when the screen comes back (unless you stopped them yourself). **Quit and stop the screen** (⌘Q) ends everything; **Quit, keep the screen showing** appears only while a screen is plugged in and running. Start, stop and restart the screen, **Refresh data now**, choose what the screen shows (including "only this one" and **Session titles and file names**, which blurs the words that could name a customer), open at login.
-- **`tabby-pro refresh`:** the same as Refresh data now, from a terminal. `tabby-pro status` says whether the feed is running.
-- **Hooks (in `~/.claude/settings.json`):** `statusline.sh` (live data), `auto-title.sh` (UserPromptSubmit: names a session from its first words, then a short Haiku title after your third prompt, never touching a name you set), `session-end.sh` (SessionEnd: a closed session leaves the board at once).
-- **Caches in `~/.cache/tabby-pro/`:** `sprint.json` (the Notion sprint; written by the feed with a Notion token, or by hand), `github.json` (the latest pull request counts and when they were fetched), `calendar.json`, and `sprint-history.jsonl` (one line each time your closed count changes, the start of a closed-per-day graph).
-- **Self-healing:** the feed starts the work map server if it is down, and reloads the page if its script did not start. When the screen hangs, it pauses and restarts trcc every 30 seconds (killed outright, since a trcc told to quit mid-retry can crash in libusb) until the cable is replugged. It adds Homebrew's folders to its PATH, so `gh` is found when the menu bar app starts it.
+- **Menu bar app (`menubar/build.sh`, installs `/Applications/Tabby Pro.app`):** it watches for the screen on USB: with none plugged in it stops the screen program, and starts it again when the screen comes back (unless you stopped it yourself). **Quit and stop the screen** (⌘Q) ends everything; **Quit, keep the screen showing** appears only while a screen is plugged in and running. Start, stop and restart the screen, **Refresh data now**, choose what the screen shows (including "only this one" and **Session titles and file names**, which blurs the words that could name a customer), open at login.
+- **`tabby-pro refresh`:** the same as Refresh data now, from a terminal. `tabby-pro status` says whether the screen is running.
+- **Hooks (in `~/.claude/settings.json`):** `statusline.sh` (live data), `auto-title.sh` (UserPromptSubmit: names a session from its first words, then a short title, never touching a name you set), `session-end.sh` (SessionEnd: a closed session leaves the board at once).
+- **Caches in `~/.cache/tabby-pro/`:** `sprint.json`, `github.json` (the latest pull requests and when they were fetched), `calendar.json`, and `sprint-history.jsonl`.
+- **Self-healing:** the screen program starts the work map server if it is down. If a USB transfer fails (a replugged cable, a frozen panel), it opens the screen again. It adds Homebrew's folders to its PATH, so `gh` is found when the menu bar app starts it.
 
 ## Limits
 
@@ -133,15 +129,13 @@ Measured on a Mac: a picture takes about 22 ms to capture and 61 ms to send, so 
 
 ## Files
 
-- `lcd.cjs`: the feed that draws the page and sends pictures to the screen
-- `lcd.html`: the page, 1920 x 462
+- `feed/`: the screen program in Rust (`src/bin/native/`: the views, data sources and rotation; `src/usb.rs`: the USB driver)
 - `statusline.sh`, `auto-title.sh`, `session-end.sh`: the Claude Code hooks
 - `tabby-pro`: the command line (`refresh`, `status`)
-- `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh`, `make-icon.cjs` and the icon)
+- `menubar/`: the menu bar app (`TabbyPro.swift`, `build.sh` and the icon)
 - `calendar.swift`, `locked.swift`: small Mac helpers for the calendar and the lock state
-- `designs/`: prototypes of five different layouts (`lanes`, `board`, `orbs`, `cluster`, `matrix`) and `core.js`, the live data and state logic they share
 - `docs/`: the photos and screenshots at the top of this file
 
 ## Licence
 
-MIT, see `LICENSE`. The running cat frames in `assets/runner/` are RunCat365's, under Apache 2.0 (see `NOTICE`).
+MIT, see `LICENSE`. The USB protocol follows [trcc-linux](https://pypi.org/project/trcc-linux/)'s reading of the vendor's driver.

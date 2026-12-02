@@ -1,24 +1,13 @@
-//! The flip clock, drawn natively: no Chromium, no Node. Six split-flap tiles (hours, minutes, seconds), two pairs of dots
-//! and the date, matching the flip view in lcd.html. A digit that changes flips: the old top half falls (0.3 s, ease-in),
+//! The flip clock: six split-flap tiles (hours, minutes, seconds), two pairs of dots and the date. A digit that changes flips: the old top half falls (0.3 s, ease-in),
 //! then the new bottom half drops into place (0.3 s, ease-out), seen through a 1100 px perspective.
-//!
-//! Usage:
-//!   tabby-clock                  show the clock on the screen
-//!   tabby-clock --preview DIR    write pictures of one flip to DIR and exit
-//!   tabby-clock --bench N        draw and encode N flipping frames, print the times, and exit
-//!
-//! Environment (all optional), besides the screen settings in lib.rs:
-//!   FPS           most pictures a second while a digit flips  (default 20; nothing is sent while nothing moves)
-//!   JPEG_QUALITY  picture quality, 1 to 100                    (default 70)
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::{Datelike, Local, Timelike};
-use tabby_feed::{env_or, log, Screen, Target, H, W};
+use tabby_feed::{H, W};
 use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode, Transform};
 
-// ---- the look, from lcd.html -------------------------------------------------------------------
+// ---- the look ----------------------------------------------------------------------------------
 const TILE_W: u32 = 200;
 const TILE_H: u32 = 330;
 const HALF_H: u32 = TILE_H / 2;
@@ -293,7 +282,7 @@ struct Tile {
     started: Option<Instant>,
 }
 
-/// The flip clock's drawing, used by this program and by tabby-native (which includes this file as a module).
+/// The flip clock's drawing.
 pub struct Clock {
     tops: Vec<Pixmap>,
     bottoms: Vec<Pixmap>,
@@ -302,8 +291,6 @@ pub struct Clock {
     date: String,
     tiles: [Tile; 6],
     frame: Pixmap,
-    rgb: Vec<u8>,
-    quality: u8,
 }
 
 impl Clock {
@@ -312,7 +299,7 @@ impl Clock {
         &self.frame
     }
 
-    pub fn new(quality: u8) -> Self {
+    pub fn new() -> Self {
         let din = load_font(DIN, 0);
         let helvetica = load_font(HELVETICA_NEUE, HELVETICA_NEUE_MEDIUM);
         let digits: Vec<char> = ('0'..='9').collect();
@@ -324,8 +311,6 @@ impl Clock {
             date: String::new(),
             tiles: [Tile { shown: 0, from: 0, started: None }; 6],
             frame: Pixmap::new(W, H).expect("screen size"),
-            rgb: vec![0; (W * H * 3) as usize],
-            quality,
         }
     }
 
@@ -381,17 +366,6 @@ impl Clock {
             }
         }
     }
-
-    /// The current picture as a JPEG.
-    fn encode(&mut self) -> Vec<u8> {
-        for (rgb, rgba) in self.rgb.chunks_exact_mut(3).zip(self.frame.data().chunks_exact(4)) {
-            rgb.copy_from_slice(&rgba[..3]);
-        }
-        let mut jpeg = Vec::with_capacity(64 * 1024);
-        let encoder = jpeg_encoder::Encoder::new(&mut jpeg, self.quality);
-        encoder.encode(&self.rgb, W as u16, H as u16, jpeg_encoder::ColorType::Rgb).expect("jpeg");
-        jpeg
-    }
 }
 
 pub fn now_digits() -> ([u8; 6], String) {
@@ -399,97 +373,4 @@ pub fn now_digits() -> ([u8; 6], String) {
     let (h, m, s) = (t.hour() as u8, t.minute() as u8, t.second() as u8);
     let date = format!("{} {} {}", t.format("%A"), t.day(), t.format("%B")).to_uppercase();
     ([h / 10, h % 10, m / 10, m % 10, s / 10, s % 10], date)
-}
-
-fn preview(dir: &str) {
-    let mut clock = Clock::new(env_or("JPEG_QUALITY", "70").parse().unwrap_or(70));
-    std::fs::create_dir_all(dir).expect("preview folder");
-    let start = Instant::now();
-    clock.set_time([1, 7, 5, 9, 5, 9], "WEDNESDAY 2 DECEMBER".into(), start, true);
-    clock.set_time([1, 8, 0, 0, 0, 0], "WEDNESDAY 2 DECEMBER".into(), start, false);
-    for ms in [0u64, 100, 200, 280, 350, 450, 550, 700] {
-        clock.draw(start + Duration::from_millis(ms));
-        let file = format!("{dir}/clock-{ms:03}ms.jpg");
-        std::fs::write(&file, clock.encode()).expect("write preview");
-        println!("wrote {file}");
-    }
-}
-
-fn bench(n: u32) {
-    let mut clock = Clock::new(env_or("JPEG_QUALITY", "70").parse().unwrap_or(70));
-    let start = Instant::now();
-    clock.set_time([1, 7, 5, 9, 5, 9], "WEDNESDAY 2 DECEMBER".into(), start, true);
-    clock.set_time([1, 8, 0, 0, 0, 0], "WEDNESDAY 2 DECEMBER".into(), start, false);
-    let (mut draw, mut encode, mut bytes) = (0f64, 0f64, 0usize);
-    for i in 0..n {
-        // Spread the frames over the whole flip, all six tiles moving: the worst case.
-        let at = start + Duration::from_secs_f32(2.0 * FLAP_SECS * (i % 30) as f32 / 30.0);
-        let t0 = Instant::now();
-        clock.draw(at);
-        let t1 = Instant::now();
-        bytes += clock.encode().len();
-        draw += (t1 - t0).as_secs_f64();
-        encode += t1.elapsed().as_secs_f64();
-    }
-    let n = n as f64;
-    println!(
-        "{n} frames, all six tiles flipping: draw {:.1} ms, encode {:.1} ms, {:.0} KB a picture: up to {:.0} pictures a second on one core",
-        draw / n * 1000.0,
-        encode / n * 1000.0,
-        bytes as f64 / n / 1024.0,
-        n / (draw + encode)
-    );
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("--preview") => return preview(args.get(2).map_or("/tmp/tabby-clock", String::as_str)),
-        Some("--bench") => return bench(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(300)),
-        _ => {}
-    }
-    let fps: f64 = env_or("FPS", "20").parse().unwrap_or(20.0_f64).clamp(1.0, 60.0);
-    let quality: u8 = env_or("JPEG_QUALITY", "70").parse().unwrap_or(70).clamp(1, 100);
-    let target = Target::from_env();
-    log(format!("flip clock to {}{} at up to {fps} pictures a second while flipping, quality {quality}. Ctrl+C to stop.", target.host, target.path));
-    if let Err(error) = tabby_feed::ensure_api(&target).await {
-        log(error);
-        std::process::exit(1);
-    }
-    tabby_feed::prepare_screen(&target).await;
-    let mut screen = Screen::new(target);
-    let mut clock = Clock::new(quality);
-    let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / fps));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let (mut first, mut window) = (true, Instant::now());
-    let (mut drawn, mut draw_ms) = (0u64, 0f64);
-    let run = async {
-        loop {
-            tick.tick().await;
-            let now = Instant::now();
-            let (digits, date) = now_digits();
-            let changed = clock.set_time(digits, date, now, first);
-            first = false;
-            // Nothing moves between flips, so nothing is drawn or sent then.
-            if changed || clock.moving(now) {
-                let t0 = Instant::now();
-                clock.draw(now);
-                let jpeg = Arc::new(clock.encode());
-                draw_ms += t0.elapsed().as_secs_f64() * 1000.0;
-                drawn += 1;
-                screen.show(jpeg).await;
-            }
-            if window.elapsed() >= Duration::from_secs(30) {
-                let secs = window.elapsed().as_secs_f64();
-                let average = if drawn > 0 { draw_ms / drawn as f64 } else { 0.0 };
-                log(format!("{:.1} drawn a second ({average:.1} ms each), {}", drawn as f64 / secs, screen.take_stats(secs)));
-                (drawn, draw_ms, window) = (0, 0.0, Instant::now());
-            }
-        }
-    };
-    tokio::select! {
-        _ = run => {}
-        _ = tokio::signal::ctrl_c() => log("stopping"),
-    }
 }

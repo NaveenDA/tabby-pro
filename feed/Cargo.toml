@@ -2,31 +2,20 @@
 name = "tabby-feed"
 version = "0.1.0"
 edition = "2021"
-description = "Takes the Tabby Pro page's pictures from Chromium's screencast and sends them to the bar screen"
+description = "Draws the Tabby Pro screen and sends it to the bar screen over USB"
 publish = false
-
-[[bin]]
-name = "tabby-feed"
-path = "src/main.rs"
-
-[[bin]]
-name = "tabby-clock"
-path = "src/bin/clock.rs"
 
 [[bin]]
 name = "tabby-native"
 path = "src/bin/native/main.rs"
 
 [dependencies]
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 fontdue = "0.9"
 jpeg-encoder = "0.6"
 tiny-skia = "0.11"
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "io-util", "signal", "process"] }
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect"] }
 swash = "0.2"
 png = "0.17"
 jpeg-decoder = "0.3"

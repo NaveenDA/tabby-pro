@@ -1,27 +1,23 @@
-//! tabby-native: the whole Tabby Pro screen drawn in Rust, with no Chromium and no Node. Run it instead of lcd.cjs, never
-//! with it: both talk to the same screen and listen on the same port.
+//! tabby-native: the whole Tabby Pro screen drawn in Rust and sent to the panel over USB (usb.rs).
 //!
 //! Usage:
 //!   tabby-native                          show the screen
 //!   tabby-native --preview VIEW OUT.png   gather data for a few seconds, draw one view (board, flip, dial, review, sprint,
 //!                                         calendar, meet) and exit
 //!
-//! Environment (all optional), besides lib.rs's screen settings and sources.rs's:
+//! Environment (all optional), besides sources.rs's:
 //!   FPS           pictures a second while something moves (a fade, a flip)        (default 20)
-//!   AMBIENT_FPS   pictures a second for small motion (the pet, pulsing dots)      (default 8)
+//!   AMBIENT_FPS   pictures a second for small motion (pulsing dots, the dial)     (default 8)
 //!   MAX_KBPS      most kilobytes a second sent to the screen; frames over it wait  (default 700)
 //!   JPEG_QUALITY  picture quality, 1 to 100                                        (default 70)
 //!   SHOW          keep one view up (board, flip, dial, review, sprint, calendar)
 //!   PIN           show one session, by part of its name
 
 mod board;
-#[path = "../clock.rs"]
-#[allow(dead_code)]
 mod clock;
 mod dial;
 mod gfx;
 mod look;
-mod pet;
 mod rotation;
 mod sources;
 mod state;
@@ -36,7 +32,8 @@ use gfx::{Canvas, Rgba};
 use rotation::{Facts, Rotation, View};
 use sources::{Config, Shared};
 use state::{now_ms, Kind, State};
-use tabby_feed::{env_or, log, Screen, Target, H, W};
+use tabby_feed::usb::Direct;
+use tabby_feed::{env_or, log, H, W};
 use text::Text;
 use tokio::sync::Notify;
 
@@ -65,7 +62,6 @@ struct Screenful {
     icons: views::Icons,
     clock: clock::Clock,
     dial: dial::Dial,
-    pet: pet::Pet,
     pin: String,
     fades: HashMap<View, Fade>,
     dial_since: f64,
@@ -75,13 +71,12 @@ struct Screenful {
 }
 
 impl Screenful {
-    fn new(cfg: &Config, quality: u8) -> Self {
+    fn new(cfg: &Config) -> Self {
         Screenful {
             text: Text::new(),
             icons: views::Icons::new(),
-            clock: clock::Clock::new(quality),
+            clock: clock::Clock::new(),
             dial: dial::Dial::load(&cfg.cache),
-            pet: pet::Pet::load(&cfg.dir.join("assets").join("runner")),
             pin: std::env::var("PIN").unwrap_or_default().to_lowercase(),
             fades: HashMap::new(),
             dial_since: 0.0,
@@ -121,9 +116,6 @@ impl Screenful {
         match v {
             None => {
                 board::draw(c, &mut self.text, st, sum, now, t);
-                if st.show.pet {
-                    self.pet.draw(c, &mut self.text, t);
-                }
             }
             Some(View::Flip) => {
                 self.clock.draw(Instant::now());
@@ -172,14 +164,12 @@ impl Screenful {
     }
 }
 
-/// The picture as a JPEG. `turn`: upside down, as the panel is mounted (over USB nobody else turns it; trcc did).
-fn encode(c: &Canvas, rgb: &mut Vec<u8>, quality: u8, turn: bool) -> Vec<u8> {
+/// The picture as a JPEG, upside down as the panel is mounted.
+fn encode(c: &Canvas, rgb: &mut Vec<u8>, quality: u8) -> Vec<u8> {
     c.rgb(rgb);
-    if turn {
-        // 180 degrees: the pixels in reverse order.
-        let px: &mut [[u8; 3]] = bytemuck_rgb(rgb);
-        px.reverse();
-    }
+    // Turned 180 degrees for the panel: the pixels in reverse order.
+    let px: &mut [[u8; 3]] = bytemuck_rgb(rgb);
+    px.reverse();
     let mut jpeg = Vec::with_capacity(96 * 1024);
     let encoder = jpeg_encoder::Encoder::new(&mut jpeg, quality);
     encoder.encode(rgb, W as u16, H as u16, jpeg_encoder::ColorType::Rgb).expect("jpeg");
@@ -215,7 +205,7 @@ async fn preview(view: &str, out: &str) {
     spawn_sources(&state, &cfg, &refresh, false);
     let wait: f64 = env_or("PREVIEW_WAIT", "4").parse().unwrap_or(4.0);
     tokio::time::sleep(Duration::from_secs_f64(wait)).await;
-    let mut s = Screenful::new(&cfg, 90);
+    let mut s = Screenful::new(&cfg);
     let mut st = state.lock().expect("state");
     let now = now_ms();
     st.expire(now);
@@ -241,7 +231,6 @@ async fn preview(view: &str, out: &str) {
         s.clock.set_time(digits, date, Instant::now(), true);
     }
     s.dial_since = -10.0;
-    s.pet.step(sum.mood, now, 0.05, 0.0);
     let mut c = Canvas::new(W, H);
     s.draw_view(&mut c, v, &st, &sum, &rot, 10.0);
     std::fs::write(out, c.pm.encode_png().expect("png")).expect("write");
@@ -257,54 +246,25 @@ async fn main() {
         let out = args.get(3).cloned().unwrap_or_else(|| format!("/tmp/tabby-{view}.png"));
         return preview(&view, &out).await;
     }
-    // One sender at a time: lcd.cjs and this program would fight over the screen and the status port.
-    if std::process::Command::new("/usr/bin/pgrep").args(["-f", "node lcd.cjs"]).output().is_ok_and(|o| o.status.success()) {
-        eprintln!("The HTML feed is running (node lcd.cjs). Stop it from the menu bar first.");
-        std::process::exit(1);
-    }
     let fps: f64 = env_or("FPS", "20").parse().unwrap_or(20.0_f64).clamp(1.0, 60.0);
     let ambient: f64 = env_or("AMBIENT_FPS", "8").parse().unwrap_or(8.0_f64).clamp(1.0, fps);
     let max_kbps: f64 = env_or("MAX_KBPS", "700").parse().unwrap_or(700.0);
     let quality: u8 = env_or("JPEG_QUALITY", "70").parse().unwrap_or(70).clamp(1, 100);
     let fixed = std::env::var("SHOW").ok().and_then(|v| View::parse(&v));
-    let target = Target::from_env();
-    // DIRECT_USB=1: talk to the screen over USB ourselves, without trcc (tabby_feed::usb).
-    let usb = if std::env::var("DIRECT_USB").is_ok_and(|v| v == "1") {
-        log(format!("tabby-native straight to the screen over USB at up to {fps} pictures a second ({ambient} for small motion), at most {max_kbps} KB/s, quality {quality}"));
-        // Only one program can hold the screen: trcc lets go of it (SIGKILL, as lcd.cjs does: trcc can crash quitting politely).
-        for pattern in ["trcc api", "trcc daemon"] {
-            let _ = std::process::Command::new("/usr/bin/pkill").args(["-9", "-f", pattern]).status();
-        }
-        std::thread::sleep(Duration::from_millis(500));
-        Some(tabby_feed::usb::Direct::start())
-    } else {
-        log(format!(
-            "tabby-native to {}{} at up to {fps} pictures a second ({ambient} for small motion), at most {max_kbps} KB/s, quality {quality}",
-            target.host, target.path
-        ));
-        if let Err(e) = tabby_feed::ensure_api(&target).await {
-            log(e);
-            std::process::exit(1);
-        }
-        tabby_feed::prepare_screen(&target).await;
-        None
-    };
-    let turn = usb.is_some();
-    let testing = target.testing;
-    let mut screen = Screen::new(target);
+    log(format!("tabby-native over USB at up to {fps} pictures a second ({ambient} for small motion), at most {max_kbps} KB/s, quality {quality}"));
+    let usb = Direct::start();
 
     let cfg = Arc::new(Config::load());
     let state: Shared = Arc::new(Mutex::new(State::new()));
     let refresh = Arc::new(Notify::new());
     spawn_sources(&state, &cfg, &refresh, true);
-    let mut s = Screenful::new(&cfg, quality);
+    let mut s = Screenful::new(&cfg);
     let mut rot = Rotation::new(&cfg.views(), cfg.view_every(), cfg.view_for(), now_ms(), fixed);
     let started = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / fps));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut rgb = Vec::with_capacity((W * H * 3) as usize);
     let mut last_draw = -10.0f64;
-    let mut last_t = 0.0f64;
     let mut sent_log: VecDeque<(f64, usize)> = VecDeque::new();
     let (mut drawn, mut draw_ms, mut over_budget, mut window) = (0u64, 0f64, 0u64, Instant::now());
     let mut last_version = u64::MAX;
@@ -318,8 +278,6 @@ async fn main() {
         }
         let t = started.elapsed().as_secs_f64();
         let now = now_ms();
-        let dt = (t - last_t) as f32;
-        last_t = t;
         let mut st = state.lock().expect("state");
         st.expire(now);
         let sum = board::summary(&st, now, &s.pin);
@@ -354,8 +312,6 @@ async fn main() {
             rot.tick(&facts);
         }
         s.follow(rot.shown, t);
-        let cpu = st.sensors.map_or(0.0, |x| x.0) as f32;
-        s.pet.step(sum.mood, now, dt, cpu);
         // The flip clock follows the time; out of sight its digits just change, with no flipping.
         let flip_up = s.opacity(View::Flip, t) > 0.0;
         let (digits, date) = clock::now_digits();
@@ -367,7 +323,7 @@ async fn main() {
         let board_up = LAYERS.iter().all(|&v| s.opacity(v, t) < 0.999);
         let pulsing = sum.items.iter().any(|x| matches!(x.st.kind, Kind::Work | Kind::Ask));
         let active = s.fading(t) || (flip_up && (flip_changed || s.clock.moving(Instant::now())));
-        let small_motion = (board_up && (pulsing || (st.show.pet && s.pet.animated()))) || s.opacity(View::Dial, t) > 0.0 || s.opacity(View::Meet, t) > 0.0;
+        let small_motion = (board_up && pulsing) || s.opacity(View::Dial, t) > 0.0 || s.opacity(View::Meet, t) > 0.0;
         let gap = if active {
             0.0
         } else if small_motion {
@@ -394,42 +350,26 @@ async fn main() {
         let t0 = Instant::now();
         s.compose(&st, &sum, &rot, t);
         drop(st);
-        let jpeg = Arc::new(encode(&s.canvas, &mut rgb, quality, turn));
+        let jpeg = encode(&s.canvas, &mut rgb, quality);
         draw_ms += t0.elapsed().as_secs_f64() * 1000.0;
         drawn += 1;
-        match &usb {
-            Some(d) => {
-                if d.show(&jpeg) {
-                    sent_log.push_back((t, jpeg.len()));
-                }
-            }
-            None => {
-                let before = screen.sent;
-                screen.show(jpeg.clone()).await;
-                if screen.sent > before {
-                    sent_log.push_back((t, jpeg.len()));
-                }
-            }
+        if usb.show(&jpeg) {
+            sent_log.push_back((t, jpeg.len()));
         }
         if window.elapsed() >= Duration::from_secs(30) {
             let secs = window.elapsed().as_secs_f64();
             let average = if drawn > 0 { draw_ms / drawn as f64 } else { 0.0 };
             let up = rot.shown.map_or("board", View::name);
-            let sending = match &usb {
-                Some(d) => {
-                    let u = d.take_stats();
-                    format!(
-                        "USB: {:.1} new and {:.1} repeated a second, {:.0} KB/s, ACK at most {:.0} ms, {} slow, {} opens",
-                        u.new as f64 / secs,
-                        u.repeats as f64 / secs,
-                        u.bytes as f64 / 1024.0 / secs,
-                        u.ack_ms_max,
-                        u.slow_acks,
-                        u.reopens
-                    )
-                }
-                None => screen.take_stats(secs),
-            };
+            let u = usb.take_stats();
+            let sending = format!(
+                "USB: {:.1} new and {:.1} repeated a second, {:.0} KB/s, ACK at most {:.0} ms, {} slow, {} opens",
+                u.new as f64 / secs,
+                u.repeats as f64 / secs,
+                u.bytes as f64 / 1024.0 / secs,
+                u.ack_ms_max,
+                u.slow_acks,
+                u.reopens
+            );
             log(format!("{up}: {:.1} drawn a second ({average:.1} ms each), {} held for the byte budget, {sending}", drawn as f64 / secs, over_budget));
             (drawn, draw_ms, over_budget, window) = (0, 0.0, 0, Instant::now());
         }
@@ -438,14 +378,6 @@ async fn main() {
     log("stopping");
     let mut black = Canvas::new(W, H);
     black.fill(Rgba::hex(0x000000));
-    match usb {
-        Some(d) => {
-            d.show(&encode(&black, &mut rgb, 80, true));
-            d.finish();
-        }
-        None if !testing || std::env::var("SEND_TO").is_ok() => {
-            let _ = tabby_feed::send_picture(&screen.target, &encode(&black, &mut rgb, 80, false)).await;
-        }
-        None => {}
-    }
+    usb.show(&encode(&black, &mut rgb, 80));
+    usb.finish();
 }

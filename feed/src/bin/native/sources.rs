@@ -1,4 +1,4 @@
-//! Where the screen's numbers come from, as lcd.cjs gathers them: the work map server's stream, the status lines Claude Code
+//! Where the screen's numbers come from: the work map server's stream, the status lines Claude Code
 //! posts, the Mac's CPU and memory, GitHub (gh), Notion (or sprint.json), the weather, today's calendar, the lock state and
 //! the menu's choices. Each source writes into the shared state; none of them draws anything.
 
@@ -16,7 +16,7 @@ use crate::state::{now_ms, str_of, Limit, Session, Show, State, Status};
 
 pub type Shared = Arc<Mutex<State>>;
 
-/// Settings: config.local.json next to lcd.cjs, and where things live.
+/// Settings: config.local.json at the top of the repo, and where things live.
 pub struct Config {
     pub dir: PathBuf,
     pub json: Value,
@@ -61,7 +61,7 @@ impl Config {
     }
 }
 
-/// Programs started from the menu bar get a Mac app's short PATH, without Homebrew: add it, as lcd.cjs does.
+/// Programs started from the menu bar get a Mac app's short PATH, without Homebrew: add it.
 pub fn widen_path() {
     let path = std::env::var("PATH").unwrap_or_default();
     let mut parts: Vec<String> = path.split(':').map(str::to_string).collect();
@@ -216,12 +216,12 @@ fn pick_status(v: &Value) -> (String, Status, [Option<Limit>; 2]) {
     (str_of(v, "session_id"), status, [limit("five_hour"), limit("seven_day")])
 }
 
-/// Receives what statusline.sh posts, a session ending, and "Refresh now", as lcd.cjs does on the same port.
+/// Receives what statusline.sh posts, a session ending, and "Refresh now".
 pub async fn status_receiver(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
     let listener = match TcpListener::bind(("127.0.0.1", cfg.status_port)).await {
         Ok(l) => l,
         Err(e) => {
-            log(format!("status receiver: {e} (is lcd.cjs running?)"));
+            log(format!("status receiver: {e} (is another tabby-native running?)"));
             return;
         }
     };
@@ -469,7 +469,7 @@ fn plain(v: Option<&Value>) -> String {
     v.and_then(Value::as_array).map(|a| a.iter().map(|t| str_of(t, "plain_text")).collect::<String>()).unwrap_or_default()
 }
 
-/// The sprint whose "Sprint status" is Current, and its tasks counted per status: lcd.cjs's readSprint.
+/// The sprint whose "Sprint status" is Current, and its tasks counted per status.
 async fn read_sprint(token: &str, notion: &Value) -> Option<Value> {
     let sprints = str_of(notion, "sprintsId");
     let tasks_id = str_of(notion, "tasksId");
@@ -549,7 +549,7 @@ async fn read_sprint(token: &str, notion: &Value) -> Option<Value> {
     }))
 }
 
-/// One line of history each time the closed count, total or sprint changes (the same file lcd.cjs keeps).
+/// One line of history each time the closed count, total or sprint changes (sprint-history.jsonl).
 fn record_sprint(cfg: &Config, data: &Value) {
     let (Some(sprint), Some(mine)) = (data.get("sprint"), data.get("mine").filter(|m| !m.is_null())) else { return };
     let entry = json!({ "at": data.get("at"), "sprint": sprint.get("name"), "mineDone": mine.get("done"), "mineTotal": mine.get("n"), "done": data.get("done"), "total": data.get("total") });
@@ -628,8 +628,8 @@ pub async fn weather(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
 
 // ---- the calendar ---------------------------------------------------------------------------------
 
-/// Today's calendar: with config.calendar.apple, the Mac's Calendar is read every 5 minutes into calendar.json (calendar.swift,
-/// as lcd.cjs does); the file is handed to the screen every minute. calendar.showTitles false hides the titles.
+/// Today's calendar: with config.calendar.apple, the Mac's Calendar is read every 5 minutes into calendar.json
+/// (calendar.swift); the file is handed to the screen every minute. calendar.showTitles false hides the titles.
 pub async fn calendar(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
     let hand_made = std::env::var("CALENDAR_FILE").ok();
     let file = hand_made.clone().map(PathBuf::from).unwrap_or_else(|| cfg.cache.join("calendar.json"));

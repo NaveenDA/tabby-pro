@@ -11,7 +11,7 @@ case "${1:-}" in
     if curl -s -m 60 -X POST -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/refresh" | grep -q 204; then
       echo "Refreshed."
     else
-      echo "The Tabby Pro feed is not answering. Start it from the menu bar app, or run: node lcd.cjs" >&2
+      echo "The Tabby Pro feed is not answering. Start it from the menu bar app, or run: ./feed/target/release/tabby-native" >&2
       exit 1
     fi
     ;;

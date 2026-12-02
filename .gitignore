@@ -1,7 +1,5 @@
-node_modules/
 *.log
 *.png
-!assets/runner/*.png
 !docs/*.png
 .DS_Store
 config.local.json
