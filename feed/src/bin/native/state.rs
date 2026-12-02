@@ -152,6 +152,10 @@ pub struct State {
     pub sprint: Option<Value>,
     pub calendar: Option<Value>,
     pub weather: Option<Value>,
+    /// The status page: { at, ok, monitors: [{ name, up24, beats: [[status, ping]] }] }.
+    pub uptime: Option<Value>,
+    /// Today's Claude Code spend and the limits through the day.
+    pub ledger: crate::usage::Ledger,
     pub show: Show,
     pub locked: bool,
     /// Bumped on every change, so the screen knows to draw again.
@@ -165,7 +169,12 @@ impl State {
 
     /// A status line arrived. Limits keep the freshest reading: within one window use only goes up, and a later window wins.
     pub fn set_status(&mut self, id: &str, s: Status, limits: [Option<Limit>; 2]) {
-        self.statuses.insert(id.to_string(), Status { at: now_ms(), ..s });
+        let now = now_ms();
+        let (title, folder) = self.sessions.get(id).map_or((String::new(), String::new()), |x| {
+            (x.title.clone(), x.cwd.rsplit('/').next().unwrap_or("").to_string())
+        });
+        self.ledger.record(id, s.cost, s.duration_ms, s.added, s.removed, &title, &folder, now);
+        self.statuses.insert(id.to_string(), Status { at: now, ..s });
         for (slot, new) in [&mut self.five, &mut self.seven].into_iter().zip(limits) {
             let Some(n) = new else { continue };
             let replace = match slot {

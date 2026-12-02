@@ -15,6 +15,9 @@ pub enum View {
     Sprint,
     Calendar,
     Meet,
+    Top3,
+    Usage,
+    Uptime,
 }
 
 impl View {
@@ -26,6 +29,9 @@ impl View {
             "sprint" => Some(View::Sprint),
             "calendar" => Some(View::Calendar),
             "meet" => Some(View::Meet),
+            "top3" => Some(View::Top3),
+            "usage" => Some(View::Usage),
+            "uptime" => Some(View::Uptime),
             _ => None,
         }
     }
@@ -37,6 +43,9 @@ impl View {
             View::Sprint => "sprint",
             View::Calendar => "calendar",
             View::Meet => "meet",
+            View::Top3 => "top3",
+            View::Usage => "usage",
+            View::Uptime => "uptime",
         }
     }
 }
@@ -54,6 +63,8 @@ pub struct Facts<'a> {
     pub meeting_alert: bool,
     pub events: &'a [Event],
     pub calendar_fresh: bool,
+    /// A monitor on the status page is down (fresh data, latest heartbeat down).
+    pub down: bool,
 }
 
 pub struct Rotation {
@@ -72,6 +83,8 @@ pub struct Rotation {
     locked: bool,
     /// SHOW: one view kept up, to look at it.
     fixed: Option<View>,
+    /// The uptime view is up because something is down.
+    outage: bool,
 }
 
 impl Rotation {
@@ -90,6 +103,7 @@ impl Rotation {
             up: false,
             locked: false,
             fixed,
+            outage: false,
         }
     }
 
@@ -143,6 +157,21 @@ impl Rotation {
         // A held view ("only") gives way too; it comes back once the question is answered.
         if f.waiting && self.shown.is_some() && !f.locked && now >= self.alert_until {
             self.show_view(None, f);
+        }
+        // Something down: the uptime view stays up until it is back (a question, the lock and a meeting alert still win).
+        let outage = f.down && (f.view_on)(View::Uptime);
+        if outage && !f.waiting && !f.locked && now >= self.alert_until {
+            if self.shown != Some(View::Uptime) {
+                self.show_view(Some(View::Uptime), f);
+            }
+            self.outage = true;
+            return;
+        }
+        if self.outage && !outage {
+            self.outage = false;
+            if self.shown == Some(View::Uptime) {
+                self.show_view(None, f);
+            }
         }
         // "only": hold that view up (a question still wins, above).
         if let Some(only) = &f.only {
@@ -251,7 +280,36 @@ mod tests {
     use super::*;
 
     fn facts<'a>(now: f64, ready: &'a dyn Fn(View) -> bool, on: &'a dyn Fn(View) -> bool, events: &'a [Event]) -> Facts<'a> {
-        Facts { now, waiting: false, no_sessions: false, locked: false, ready, view_on: on, only: None, meeting_alert: true, events, calendar_fresh: true }
+        Facts { now, waiting: false, no_sessions: false, locked: false, ready, view_on: on, only: None, meeting_alert: true, events, calendar_fresh: true, down: false }
+    }
+
+    #[test]
+    fn an_outage_takes_the_screen_below_a_question_and_leaves_when_fixed() {
+        let ready = |_: View| true;
+        let on = |_: View| true;
+        let mut r = Rotation::new(&views(), 60.0, 10.0, 0.0, None);
+        let mut f = facts(1000.0, &ready, &on, &[]);
+        f.down = true;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Uptime));
+        // The rotation does not move it on.
+        f.now = 50_000.0;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Uptime));
+        // A question wins; the outage comes back after it.
+        f.now = 51_000.0;
+        f.waiting = true;
+        r.tick(&f);
+        assert_eq!(r.shown, None);
+        f.now = 52_000.0;
+        f.waiting = false;
+        r.tick(&f);
+        assert_eq!(r.shown, Some(View::Uptime));
+        // Fixed: back to the board.
+        f.now = 53_000.0;
+        f.down = false;
+        r.tick(&f);
+        assert_eq!(r.shown, None);
     }
 
     fn views() -> Vec<String> {

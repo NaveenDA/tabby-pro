@@ -3,25 +3,28 @@
 //! Usage:
 //!   tabby-native                          show the screen
 //!   tabby-native --preview VIEW OUT.png   gather data for a few seconds, draw one view (board, flip, dial, review, sprint,
-//!                                         calendar, meet) and exit
+//!                                         calendar, meet, top3, usage, uptime) and exit. Made-up data: PREVIEW_PULLS and
+//!                                         PREVIEW_UPTIME (files in the state's shape), SPRINT_FILE, USAGE_FILE, TOP3_FILE.
 //!
 //! Environment (all optional), besides sources.rs's:
 //!   FPS           pictures a second while something moves (a fade, a flip)        (default 20)
 //!   AMBIENT_FPS   pictures a second for small motion (pulsing dots, the dial)     (default 8)
 //!   MAX_KBPS      most kilobytes a second sent to the screen; frames over it wait  (default 700)
 //!   JPEG_QUALITY  picture quality, 1 to 100                                        (default 70)
-//!   SHOW          keep one view up (board, flip, dial, review, sprint, calendar)
+//!   SHOW          keep one view up (board, flip, dial, review, sprint, calendar, top3, usage, uptime)
 //!   PIN           show one session, by part of its name
 
 mod board;
 mod clock;
 mod dial;
+mod extra;
 mod gfx;
 mod look;
 mod rotation;
 mod sources;
 mod state;
 mod text;
+mod usage;
 mod views;
 
 use std::collections::{HashMap, VecDeque};
@@ -38,7 +41,7 @@ use text::Text;
 use tokio::sync::Notify;
 
 /// Front to back as the page stacks them; the meeting alert is always on top.
-const LAYERS: [View; 6] = [View::Flip, View::Review, View::Sprint, View::Calendar, View::Dial, View::Meet];
+const LAYERS: [View; 9] = [View::Flip, View::Review, View::Sprint, View::Calendar, View::Top3, View::Usage, View::Uptime, View::Dial, View::Meet];
 
 struct Fade {
     from: f32,
@@ -138,6 +141,15 @@ impl Screenful {
                 Some(e) => views::meeting(c, &mut self.text, e, t),
                 None => c.fill(look::BG),
             },
+            Some(View::Top3) => match &st.sprint {
+                Some(s) => extra::top3(c, &mut self.text, &self.icons, s, st.show.names, ring),
+                None => c.fill(look::BG),
+            },
+            Some(View::Usage) => extra::usage(c, &mut self.text, st, ring),
+            Some(View::Uptime) => match &st.uptime {
+                Some(u) => extra::uptime(c, &mut self.text, u, ring),
+                None => c.fill(look::BG),
+            },
         }
     }
 
@@ -184,10 +196,14 @@ fn bytemuck_rgb(rgb: &mut [u8]) -> &mut [[u8; 3]] {
 }
 
 fn spawn_sources(state: &Shared, cfg: &Arc<Config>, refresh: &Arc<Notify>, receiver: bool) {
+    // Today's spend so far, before any status line adds to it.
+    state.lock().expect("state").ledger = usage::Ledger::load(&sources::usage_file(cfg));
     tokio::spawn(sources::work_map(state.clone(), cfg.clone()));
     if receiver {
         tokio::spawn(sources::status_receiver(state.clone(), cfg.clone(), refresh.clone()));
+        tokio::spawn(sources::usage_keeper(state.clone(), cfg.clone()));
     }
+    tokio::spawn(sources::uptime(state.clone(), cfg.clone(), refresh.clone()));
     tokio::spawn(sources::sensors(state.clone()));
     tokio::spawn(sources::pulls(state.clone(), cfg.clone(), refresh.clone()));
     tokio::spawn(sources::sprint(state.clone(), cfg.clone(), refresh.clone()));
@@ -212,6 +228,17 @@ async fn preview(view: &str, out: &str) {
     // PREVIEW_PULLS: a github.json to draw instead of the live pull requests, to see layouts the live data doesn't have.
     if let Some(p) = std::env::var("PREVIEW_PULLS").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()) {
         st.pulls = Some(p);
+    }
+    // PREVIEW_UPTIME: status page data in the state's shape ({ at, ok, monitors }), for a down monitor or a dead page.
+    if let Some(u) = std::env::var("PREVIEW_UPTIME").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+        let mut u = u;
+        u["at"] = serde_json::json!(now);
+        st.uptime = Some(u);
+    }
+    // No status lines in a preview: the limits come from the ledger's last reading.
+    if let Some(&(_, five, seven)) = st.ledger.samples.last() {
+        st.five = st.five.or(five.map(|pct| state::Limit { pct, resets_at: 0.0 }));
+        st.seven = st.seven.or(seven.map(|pct| state::Limit { pct, resets_at: 0.0 }));
     }
     let sum = board::summary(&st, now, &s.pin);
     let mut rot = Rotation::new(&[], 0.0, 0.0, now, None);
@@ -294,6 +321,9 @@ async fn main() {
                 View::Sprint => views::sprint_ready(&st.sprint),
                 View::Calendar => calendar_fresh && events.iter().any(|e| e.e > now),
                 View::Meet => false,
+                View::Top3 => extra::top3_ready(&st.sprint),
+                View::Usage => extra::usage_ready(&st),
+                View::Uptime => extra::uptime_ready(&st.uptime),
             };
             let show = st.show.clone();
             let view_on = |v: View| show.view_on(v.name());
@@ -308,6 +338,7 @@ async fn main() {
                 meeting_alert: show.meeting_alert,
                 events: &events,
                 calendar_fresh,
+                down: extra::uptime_down(&st.uptime, now),
             };
             rot.tick(&facts);
         }

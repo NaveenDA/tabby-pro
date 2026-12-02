@@ -18,11 +18,11 @@ const ROW_NAME: Rgba = Rgba::hex(0xc9d3e8);
 const CYAN: Rgba = Rgba::hex(0x4de3ff);
 const NAVY: Rgba = Rgba::hex(0x1b2748);
 const PANEL_W: f32 = 850.0;
-const PANEL_TOP: f32 = 58.0;
+pub(crate) const PANEL_TOP: f32 = 58.0;
 
 pub struct Icons {
-    github: Option<Pixmap>,
-    notion: Option<Pixmap>,
+    pub(crate) github: Option<Pixmap>,
+    pub(crate) notion: Option<Pixmap>,
 }
 
 impl Icons {
@@ -32,7 +32,7 @@ impl Icons {
 }
 
 /// The source mark in the bottom right corner (where the numbers come from), with its glow.
-fn source_mark(c: &mut Canvas, icon: &Option<Pixmap>) {
+pub(crate) fn source_mark(c: &mut Canvas, icon: &Option<Pixmap>) {
     let Some(img) = icon else { return };
     let (x, y) = (1920.0 - 56.0 - 52.0 + 3.0, 462.0 - 40.0 - 52.0 + 3.0);
     c.glow(x, y, 46.0, 46.0, 8.0, GLOW, |l| l.image(img, x, y, 46.0, 46.0, 1.0));
@@ -40,7 +40,7 @@ fn source_mark(c: &mut Canvas, icon: &Option<Pixmap>) {
 }
 
 /// A panel's label: a glowing dot and spaced capitals. Returns the top of what comes under it.
-fn label(c: &mut Canvas, text: &mut Text, x: f32, top: f32, s: &str, tone: Rgba, glow: Option<f32>, px: f32, spacing: f32, colour: Rgba) -> f32 {
+pub(crate) fn label(c: &mut Canvas, text: &mut Text, x: f32, top: f32, s: &str, tone: Rgba, glow: Option<f32>, px: f32, spacing: f32, colour: Rgba) -> f32 {
     let style = Style::mono(px, colour).spacing(spacing);
     let line = text.normal_line(&style);
     glow_dot(c, x + 6.0, top + line / 2.0, 6.0, tone, glow.map(|b| (tone, b)));
@@ -106,7 +106,7 @@ fn repo_rows(c: &mut Canvas, text: &mut Text, x: f32, centre_y: f32, width: f32,
     }
 }
 
-fn updated(at: f64, now: f64, stale_after_min: f64) -> (String, bool) {
+pub(crate) fn updated(at: f64, now: f64, stale_after_min: f64) -> (String, bool) {
     let mins = ((now - at) / 60000.0).round().max(0.0);
     if mins < 2.0 {
         ("UPDATED JUST NOW".into(), false)
@@ -435,7 +435,7 @@ fn date_at(day: &str, hour: u32) -> Option<f64> {
     Local.from_local_datetime(&d.and_hms_opt(hour, 0, 0)?).single().map(|t| t.timestamp_millis() as f64)
 }
 
-fn priority_colour(p: &str) -> Rgba {
+pub(crate) fn priority_colour(p: &str) -> Rgba {
     match p {
         "Urgent" => Rgba::hex(0xe8654f),
         "High" => Rgba::hex(0xffb224),

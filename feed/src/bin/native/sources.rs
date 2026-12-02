@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::Local;
 use serde_json::{json, Value};
 use tabby_feed::{http, log};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -49,7 +50,7 @@ impl Config {
 
     pub fn views(&self) -> Vec<String> {
         let list = std::env::var("VIEWS").ok().or_else(|| self.json.get("views").and_then(Value::as_str).map(str::to_string));
-        list.unwrap_or_else(|| "dial,flip,calendar,review,sprint".into()).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        list.unwrap_or_else(|| "dial,flip,calendar,review,sprint,top3,usage,uptime".into()).split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
     }
 
     pub fn view_every(&self) -> f64 {
@@ -564,11 +565,47 @@ fn record_sprint(cfg: &Config, data: &Value) {
     }
 }
 
+pub const TOP3: &str = "Today's Top 3 Priority";
+
+/// Is this data from today (local)?
+pub fn from_today(data: &Value) -> bool {
+    data.get("at").and_then(Value::as_f64).is_some_and(|at| at >= crate::usage::midnight_ms())
+}
+
+/// Every task in "Today's Top 3 Priority" today, kept in top3.json, so one moved to Done stays on the view, ticked. Added to
+/// the sprint data as "top3Seen". Only data read today counts: an old sprint.json says nothing about today.
+fn remember_top3(cfg: &Config, data: &mut Value) {
+    let file = std::env::var("TOP3_FILE").map(PathBuf::from).unwrap_or_else(|_| cfg.cache.join("top3.json"));
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let saved: Value = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let mut names: Vec<String> = if str_of(&saved, "day") == today {
+        saved.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if from_today(data) {
+        let before = names.len();
+        if let Some(tasks) = data.pointer("/mine/tasks").and_then(Value::as_array) {
+            for t in tasks.iter().filter(|t| str_of(t, "status") == TOP3) {
+                let name = str_of(t, "name");
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        if names.len() != before {
+            let _ = std::fs::write(&file, json!({ "day": today, "names": names }).to_string());
+        }
+    }
+    data["top3Seen"] = json!(names);
+}
+
 pub async fn sprint(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     let token = std::env::var("NOTION_TOKEN").ok().or_else(|| std::fs::read_to_string(home.join(".config/tabby-pro/notion-token")).ok()).map(|t| t.trim().to_string()).unwrap_or_default();
     let notion = cfg.json.get("notion").cloned().unwrap_or(json!({}));
-    let live = !token.is_empty() && !str_of(&notion, "sprintsId").is_empty() && !str_of(&notion, "tasksId").is_empty();
+    // SPRINT_FILE always wins, so a preview can draw made-up data.
+    let live = std::env::var("SPRINT_FILE").is_err() && !token.is_empty() && !str_of(&notion, "sprintsId").is_empty() && !str_of(&notion, "tasksId").is_empty();
     let every = notion.get("every").and_then(Value::as_f64).unwrap_or(10.0) * 60.0;
     loop {
         let data = if live {
@@ -579,8 +616,9 @@ pub async fn sprint(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
             std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok())
         };
         match data {
-            Some(d) => {
+            Some(mut d) => {
                 record_sprint(&cfg, &d);
+                remember_top3(&cfg, &mut d);
                 bump(&state, |s| s.sprint = Some(d));
             }
             None if live => log("sprint: Notion did not answer"),
@@ -686,6 +724,72 @@ pub async fn lock_watch(state: Shared, cfg: Arc<Config>) {
             }
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+// ---- uptime ---------------------------------------------------------------------------------------
+
+/// An Uptime Kuma status page (config.uptime: { "url": "https://status.example.com", "slug": "main" }), every minute: the
+/// page's monitors, the last 100 heartbeats of each and the 24 hour uptime. A failed fetch keeps the last monitors and
+/// marks the data not ok, so the view says the page is unreachable instead of calling anything down.
+pub async fn uptime(state: Shared, cfg: Arc<Config>, refresh: Arc<Notify>) {
+    let Some(u) = cfg.json.get("uptime").cloned() else { return };
+    let base = str_of(&u, "url").trim_end_matches('/').to_string();
+    if base.is_empty() {
+        return;
+    }
+    let slug = Some(str_of(&u, "slug")).filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
+    let every = u.get("every").and_then(Value::as_f64).unwrap_or(60.0);
+    loop {
+        let page = curl(&format!("{base}/api/status-page/{slug}"), &[], None, 10).await;
+        let beats = curl(&format!("{base}/api/status-page/heartbeat/{slug}"), &[], None, 10).await;
+        let now = now_ms();
+        match (page, beats) {
+            (Some(page), Some(beats)) => {
+                let mut monitors = Vec::new();
+                for group in page.get("publicGroupList").and_then(Value::as_array).into_iter().flatten() {
+                    for m in group.get("monitorList").and_then(Value::as_array).into_iter().flatten() {
+                        let id = m.get("id").map(|i| i.to_string()).unwrap_or_default();
+                        let list: Vec<Value> = beats
+                            .pointer(&format!("/heartbeatList/{id}"))
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().map(|b| json!([b.get("status"), b.get("ping")])).collect())
+                            .unwrap_or_default();
+                        monitors.push(json!({
+                            "name": str_of(m, "name"), "up24": beats.pointer(&format!("/uptimeList/{id}_24")), "beats": list,
+                        }));
+                    }
+                }
+                bump(&state, |s| s.uptime = Some(json!({ "at": now, "ok": true, "monitors": monitors })));
+            }
+            _ => {
+                log("uptime: the status page did not answer");
+                bump(&state, |s| match s.uptime.as_mut() {
+                    Some(v) => v["ok"] = json!(false),
+                    None => s.uptime = Some(json!({ "at": now, "ok": false, "monitors": [] })),
+                });
+            }
+        }
+        wait(&refresh, every).await;
+    }
+}
+
+// ---- Claude Code spend ----------------------------------------------------------------------------
+
+pub fn usage_file(cfg: &Config) -> PathBuf {
+    std::env::var("USAGE_FILE").map(PathBuf::from).unwrap_or_else(|_| cfg.cache.join("usage.json"))
+}
+
+/// Every minute: a reading of the limits for the line through the day, and the ledger saved if it changed.
+pub async fn usage_keeper(state: Shared, cfg: Arc<Config>) {
+    let file = usage_file(&cfg);
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let mut st = state.lock().expect("state");
+        let now = now_ms();
+        let (five, seven) = (st.five.map(|l| l.pct), st.seven.map(|l| l.pct));
+        st.ledger.sample(now, five, seven);
+        st.ledger.save(&file, now);
     }
 }
 

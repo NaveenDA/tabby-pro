@@ -229,17 +229,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// (group, key, title). The group is "views", "tiles" or "top"; the page reads the same names.
   let showEntries: [(String, String, String)] = [
     ("heading", "", "Show on the screen"),
-    ("only", "all", "Everything, taking turns"), ("only", "board", "Only the work map"), ("only", "flip", "Only the flip clock"),
+    ("only", "all", "Everything, taking turns"), ("only", "board", "Only the board"), ("only", "flip", "Only the flip clock"),
     ("only", "dial", "Only the CPU and memory overview"), ("only", "calendar", "Only the calendar"),
     ("only", "review", "Only the review queue"), ("only", "sprint", "Only the sprint"),
+    ("only", "top3", "Only today's top 3"), ("only", "usage", "Only Claude Code today"), ("only", "uptime", "Only the status page"),
     ("heading", "", "Views that fade in (when taking turns)"),
     ("views", "dial", "CPU and memory overview"), ("views", "flip", "Flip clock"), ("views", "calendar", "Calendar"),
     ("views", "review", "Review queue"), ("views", "sprint", "Sprint"),
+    ("views", "top3", "Today's top 3"), ("views", "usage", "Claude Code today"), ("views", "uptime", "Status page"),
     ("heading", "", "Tiles beside the dial"),
     ("tiles", "clock", "Clock"), ("tiles", "weather", "Weather"), ("tiles", "meeting", "Next meeting"),
     ("tiles", "review", "Pull requests to review"), ("tiles", "sprint", "Sprint"),
     ("heading", "", "Other"),
-    ("top", "pet", "The running cat"), ("top", "meetingAlert", "Meeting alert"),
+    ("top", "meetingAlert", "Meeting alert"),
     ("top", "names", "Session titles and file names"),
   ]
   var showBoxes: [NSButton] = []
