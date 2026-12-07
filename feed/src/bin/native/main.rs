@@ -307,6 +307,8 @@ async fn main() {
         let now = now_ms();
         let mut st = state.lock().expect("state");
         st.expire(now);
+        // Presses of the next and previous keys since the last tick.
+        let steps = std::mem::take(&mut st.steps);
         let sum = board::summary(&st, now, &s.pin);
         let events = views::todays_events(&st.calendar);
         let calendar_fresh = views::calendar_fresh(&st.calendar);
@@ -341,6 +343,10 @@ async fn main() {
                 down: extra::uptime_down(&st.uptime, now),
             };
             rot.tick(&facts);
+            if steps != 0 {
+                rot.step(steps, &facts);
+                log(format!("key {steps:+}: {}", rot.shown.map_or("board", View::name)));
+            }
         }
         s.follow(rot.shown, t);
         // The flip clock follows the time; out of sight its digits just change, with no flipping.

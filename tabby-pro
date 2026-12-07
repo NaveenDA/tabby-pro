@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tabby Pro command line.
 #   tabby-pro refresh   pull GitHub, Notion (or sprint.json), calendar and weather now
+#   tabby-pro next      show the next view on the screen (prev: the one before); it stays up two minutes
 #   tabby-pro status    say whether the feed is running
 # Put this file on your PATH (for example: ln -s "$PWD/tabby-pro" /usr/local/bin/tabby-pro) to run it from anywhere.
 
@@ -15,6 +16,12 @@ case "${1:-}" in
       exit 1
     fi
     ;;
+  next|prev)
+    if ! curl -s -m 2 -X POST -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/$1" | grep -q 204; then
+      echo "The Tabby Pro feed is not answering." >&2
+      exit 1
+    fi
+    ;;
   status)
     if curl -s -m 2 -o /dev/null -X POST "http://127.0.0.1:$port/nothing"; then
       echo "Tabby Pro feed is running."
@@ -24,7 +31,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "Usage: tabby-pro refresh | status" >&2
+    echo "Usage: tabby-pro refresh | next | prev | status" >&2
     exit 2
     ;;
 esac

@@ -158,6 +158,8 @@ pub struct State {
     pub ledger: crate::usage::Ledger,
     pub show: Show,
     pub locked: bool,
+    /// Views to step through, asked for over POST /next (+1) and /prev (-1), not yet taken by the screen.
+    pub steps: i32,
     /// Bumped on every change, so the screen knows to draw again.
     pub version: u64,
 }

@@ -276,6 +276,14 @@ async fn answer(mut socket: TcpStream, state: Shared, cfg: Arc<Config>, refresh:
             refresh.notify_waiters();
             reply(&mut socket, 204, "").await
         }
+        ("POST", "/next") | ("POST", "/prev") => {
+            {
+                let mut st = state.lock().expect("state");
+                st.steps += if path == "/next" { 1 } else { -1 };
+                st.version += 1;
+            }
+            reply(&mut socket, 204, "").await
+        }
         ("POST", "/ended") => {
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let id = str_of(&v, "session_id");
