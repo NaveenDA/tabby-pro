@@ -2,12 +2,50 @@
 # Tabby Pro command line.
 #   tabby-pro refresh   pull GitHub, Notion (or sprint.json), calendar and weather now
 #   tabby-pro next      show the next view on the screen (prev: the one before); it stays up two minutes
-#   tabby-pro status    say whether the feed is running
+#   tabby-pro status    say whether the feed is running, and whether this machine sends to it
+#   tabby-pro off       this machine sends nothing to the screen: no status lines, no work map (say, working from home)
+#   tabby-pro on        send again
 # Put this file on your PATH (for example: ln -s "$PWD/tabby-pro" /usr/local/bin/tabby-pro) to run it from anywhere.
 
 port="${DISPLAY_STATUS_PORT:-47323}"
+# The manual switch. statusline.sh and session-end.sh read it; the screen on the Mac never changes it (its own switch,
+# screen-off, only covers the screen being stopped).
+off="$HOME/.config/tabby-pro/off"
+settings="$HOME/.claude/settings.json"
+plugin="work-map-live@work-map-live"
+
+# Switch the work map plugin in Claude Code's settings (the plugin posts every tool call to the work map).
+set_plugin() {
+  [ -f "$settings" ] || return 0
+  if ! command -v jq >/dev/null; then
+    echo "jq is not installed: the work map plugin was left as it is." >&2
+    return 0
+  fi
+  tmp=$(mktemp "$settings.XXXXXX") || return 1
+  if jq --arg p "$plugin" --argjson on "$1" '.enabledPlugins[$p] = $on' "$settings" > "$tmp"; then
+    mv "$tmp" "$settings"
+  else
+    rm -f "$tmp"
+    echo "Could not update $settings: the work map plugin was left as it is." >&2
+  fi
+}
 
 case "${1:-}" in
+  off)
+    mkdir -p "${off%/*}" && touch "$off"
+    set_plugin false
+    # The work map server, if this machine runs one (the Mac does; a VM only forwards the port). The screen does not
+    # start it again while the switch is off.
+    pkill -f 'work-map-live/server/server\.mjs' 2>/dev/null
+    echo "Off: this machine sends nothing to the screen and runs no work map. Claude sessions already open keep"
+    echo "their work map plugin until you restart them. Turn it back on with: tabby-pro on"
+    ;;
+  on)
+    rm -f "$off" "$HOME/.cache/tabby-pro/feed-down" "$HOME/.cache/tabby-pro/feed-slow"
+    set_plugin true
+    echo "On: status lines are sent now; the work map comes back in Claude sessions started (or restarted) from now,"
+    echo "and the screen starts the work map server again within a few seconds."
+    ;;
   refresh)
     if curl -s -m 60 -X POST -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/refresh" | grep -q 204; then
       echo "Refreshed."
@@ -23,6 +61,11 @@ case "${1:-}" in
     fi
     ;;
   status)
+    if [ -e "$off" ]; then
+      echo "This machine is switched off (tabby-pro off): it sends nothing to the screen."
+    elif [ -e "$HOME/.config/tabby-pro/screen-off" ]; then
+      echo "The screen on the Mac is stopped, so this machine sends nothing until it starts again."
+    fi
     if curl -s -m 2 -o /dev/null -X POST "http://127.0.0.1:$port/nothing"; then
       echo "Tabby Pro feed is running."
     else
@@ -31,7 +74,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "Usage: tabby-pro refresh | next | prev | status" >&2
+    echo "Usage: tabby-pro refresh | next | prev | status | off | on" >&2
     exit 2
     ;;
 esac

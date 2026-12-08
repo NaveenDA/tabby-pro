@@ -25,7 +25,8 @@ port="${DISPLAY_STATUS_PORT:-47323}"
 #    On a VM, the screen on the Mac also says when it stops and starts (config "vms"): it creates screen-off here when
 #    it stops, so nothing is sent at all, and removes it (and the pause) when it starts, so posting resumes at once.
 down="$HOME/.cache/tabby-pro/feed-down"
-if [ ! -e "$HOME/.config/tabby-pro/screen-off" ] && [ -z "$(find "$down" -mmin -10 2>/dev/null)" ]; then
+#    "tabby-pro off" (the file off) stops it too, by hand, whatever the screen does.
+if [ ! -e "$HOME/.config/tabby-pro/off" ] && [ ! -e "$HOME/.config/tabby-pro/screen-off" ] && [ -z "$(find "$down" -mmin -10 2>/dev/null)" ]; then
   (
     printf '%s' "$input" | curl -s -m 3 -o /dev/null -X POST \
       -H 'content-type: application/json' --data-binary @- \

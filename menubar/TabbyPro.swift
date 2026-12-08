@@ -103,6 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let restartItem = NSMenuItem(title: "Restart screen", action: #selector(restart), keyEquivalent: "")
   let autoStartItem = NSMenuItem(title: "Start the screen when this app opens", action: #selector(toggleAutoStart), keyEquivalent: "")
   let loginItem = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
+  // Ticked: this Mac and the VMs in config.local.json ("vms") send status lines and work map events. Unticked: "tabby-pro
+  // off" on each, so nothing is sent and no work map runs (working from home, no screen).
+  let workMapItem = NSMenuItem(title: "Work map on this Mac and the VMs", action: #selector(toggleWorkMap), keyEquivalent: "")
   let cpuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let memItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   let netItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -124,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let menu = NSMenu()
     menu.delegate = self
-    for entry in [toggleItem, restartItem, autoStartItem, loginItem, quitStopItem] { entry.target = self }
+    for entry in [toggleItem, restartItem, autoStartItem, loginItem, workMapItem, quitStopItem] { entry.target = self }
     menu.addItem(cpuItem)
     menu.addItem(memItem)
     menu.addItem(netItem)
@@ -143,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let showParent = NSMenuItem(title: "Show on the screen", action: nil, keyEquivalent: "")
     showParent.submenu = buildShowMenu()
     menu.addItem(showParent)
+    menu.addItem(workMapItem)
     menu.addItem(autoStartItem)
     menu.addItem(loginItem)
     menu.addItem(.separator())
@@ -349,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     restartItem.isEnabled = running && plugged
     quitKeepItem.isHidden = !(plugged && running)
     autoStartItem.state = defaults.bool(forKey: "autoStart") ? .on : .off
+    workMapItem.state = workMapOn ? .on : .off
     loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
   }
 
@@ -409,6 +414,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: log)) }
+
+  // MARK: the work map switch
+
+  let offFile = NSString(string: "~/.config/tabby-pro/off").expandingTildeInPath
+  var workMapOn: Bool { !FileManager.default.fileExists(atPath: offFile) }
+
+  /// The VMs from config.local.json ("vms": ssh host names) and where tabby-pro lives on them ("vmDir").
+  func vmConfig() -> (hosts: [String], dir: String) {
+    let url = URL(fileURLWithPath: dir).appendingPathComponent("config.local.json")
+    guard let data = try? Data(contentsOf: url),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return ([], "~/work/tabby-pro") }
+    return (json["vms"] as? [String] ?? [], json["vmDir"] as? String ?? "~/work/tabby-pro")
+  }
+
+  /// "tabby-pro off" (or on) here and on each VM, in the background so the menu never waits on a VM. A VM that does not
+  /// answer is named in a message, with the command to run there later.
+  @objc func toggleWorkMap() {
+    guard !dir.isEmpty else { return }
+    let verb = workMapOn ? "off" : "on"
+    let (hosts, vmDir) = vmConfig()
+    let local = "\(dir)/tabby-pro"
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = self.shell(local, [verb])
+      var missed: [String] = []
+      for host in hosts {
+        let code = self.shell("/usr/bin/ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes",
+                                               host, "\(vmDir)/tabby-pro \(verb)"])
+        if code != 0 { missed.append(host) }
+      }
+      DispatchQueue.main.async {
+        self.refresh()
+        guard !missed.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = "Work map \(verb) on this Mac, but not on \(missed.joined(separator: ", "))"
+        alert.informativeText = "It did not answer (asleep?). Run this there later:\n\(vmDir)/tabby-pro \(verb)"
+        alert.runModal()
+      }
+    }
+  }
 
   @objc func toggleAutoStart() {
     defaults.set(!defaults.bool(forKey: "autoStart"), forKey: "autoStart")

@@ -8,6 +8,8 @@
 input=$(cat)
 sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
 [ -z "$sid" ] && exit 0
+# Nothing to tell while this machine is switched off ("tabby-pro off") or the screen is stopped.
+[ -e "$HOME/.config/tabby-pro/off" ] || [ -e "$HOME/.config/tabby-pro/screen-off" ] && exit 0
 
 curl -s -m 2 -X POST -H 'content-type: application/json' \
   -d "$(jq -n --arg s "$sid" '{session_id: $s}')" \

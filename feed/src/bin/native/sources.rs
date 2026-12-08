@@ -152,9 +152,19 @@ async fn ensure_work_map(cfg: &Config) {
     log("the work map server did not start; the board stays empty until it does");
 }
 
-/// Follow the work map server's stream: every session's board, as it changes.
+/// Switched off by hand ("tabby-pro off" or the menu's work map item): no work map server, no status lines.
+pub fn switched_off() -> bool {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/tabby-pro/off").exists()
+}
+
+/// Follow the work map server's stream: every session's board, as it changes. While switched off, the server is not
+/// started again; the loop only checks every few seconds whether it is back on.
 pub async fn work_map(state: Shared, cfg: Arc<Config>) {
     loop {
+        if switched_off() {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
         ensure_work_map(&cfg).await;
         if let Err(e) = follow_stream(&state, &cfg.work_map).await {
             log(format!("work map stream: {e}"));
