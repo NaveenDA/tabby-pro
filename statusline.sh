@@ -16,10 +16,24 @@
 input=$(cat)
 port="${DISPLAY_STATUS_PORT:-47323}"
 
-# 1. Send it to the screen feed, in the background so the terminal never waits for it.
-(printf '%s' "$input" | curl -s -m 1 -o /dev/null -X POST \
-  -H 'content-type: application/json' --data-binary @- \
-  "http://127.0.0.1:${port}/status" >/dev/null 2>&1 &)
+# 1. Send it to the screen, in the background so the terminal never waits for it.
+#    Over SSH the port is a reverse forward to the Mac. When the screen there is stopped, each post fails with
+#    "couldn't connect" (curl exit 7) and the Mac's ssh client prints "connect_to 127.0.0.1 port 47323: failed"
+#    over Claude's screen. Only then does the script pause posting for 10 minutes. A slow or timed-out post
+#    (exit 28) is a blip, not a stopped screen, so it never pauses: a pause hides the session from the board,
+#    which drops a session after two minutes without a status line.
+down="$HOME/.cache/tabby-pro/feed-down"
+if [ -z "$(find "$down" -mmin -10 2>/dev/null)" ]; then
+  (
+    printf '%s' "$input" | curl -s -m 3 -o /dev/null -X POST \
+      -H 'content-type: application/json' --data-binary @- \
+      "http://127.0.0.1:${port}/status"
+    case $? in
+      0) rm -f "$down" ;;
+      7) mkdir -p "${down%/*}" && touch "$down" ;;
+    esac
+  ) >/dev/null 2>&1 &
+fi
 
 # 2. The terminal line.
 printf '%s' "$input" | jq -r '
