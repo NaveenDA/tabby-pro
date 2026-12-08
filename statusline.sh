@@ -22,8 +22,10 @@ port="${DISPLAY_STATUS_PORT:-47323}"
 #    over Claude's screen. Only then does the script pause posting for 10 minutes. A slow or timed-out post
 #    (exit 28) is a blip, not a stopped screen, so it never pauses: a pause hides the session from the board,
 #    which drops a session after two minutes without a status line.
+#    On a VM, the screen on the Mac also says when it stops and starts (config "vms"): it creates screen-off here when
+#    it stops, so nothing is sent at all, and removes it (and the pause) when it starts, so posting resumes at once.
 down="$HOME/.cache/tabby-pro/feed-down"
-if [ -z "$(find "$down" -mmin -10 2>/dev/null)" ]; then
+if [ ! -e "$HOME/.config/tabby-pro/screen-off" ] && [ -z "$(find "$down" -mmin -10 2>/dev/null)" ]; then
   (
     printf '%s' "$input" | curl -s -m 3 -o /dev/null -X POST \
       -H 'content-type: application/json' --data-binary @- \

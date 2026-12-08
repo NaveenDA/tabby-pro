@@ -202,6 +202,9 @@ fn spawn_sources(state: &Shared, cfg: &Arc<Config>, refresh: &Arc<Notify>, recei
     if receiver {
         tokio::spawn(sources::status_receiver(state.clone(), cfg.clone(), refresh.clone()));
         tokio::spawn(sources::usage_keeper(state.clone(), cfg.clone()));
+        // This Mac's own sessions paused posting if they found the screen stopped (statusline.sh): resume them now.
+        let _ = std::fs::remove_file(cfg.cache.join("feed-down"));
+        tokio::spawn(sources::vms_on(cfg.clone()));
     }
     tokio::spawn(sources::uptime(state.clone(), cfg.clone(), refresh.clone()));
     tokio::spawn(sources::sensors(state.clone()));
@@ -416,5 +419,7 @@ async fn main() {
     let mut black = Canvas::new(W, H);
     black.fill(Rgba::hex(0x000000));
     usb.show(&encode(&black, &mut rgb, 80));
+    // The VMs stop sending status lines until the screen starts again.
+    sources::vms_off(&cfg).await;
     usb.finish();
 }

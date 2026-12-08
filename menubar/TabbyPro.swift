@@ -377,8 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func stop() {
     _ = shell("/usr/bin/pkill", ["-f", AppDelegate.feedPattern])
-    // The feed blanks the screen as it quits. Wait for it to finish (up to 5 seconds) before the rest is cleared.
-    for _ in 0..<25 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
+    // The feed blanks the screen and tells the VMs to stop sending as it quits; a sleeping VM takes a few seconds to
+    // time out. Wait for it to finish (up to 15 seconds), so a restart does not find the old one still running.
+    for _ in 0..<75 where isRunning() { Thread.sleep(forTimeInterval: 0.2) }
   }
 
   @objc func toggle() {
