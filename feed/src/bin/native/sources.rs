@@ -790,12 +790,12 @@ pub fn vms(cfg: &Config) -> Vec<String> {
     cfg.json.get("vms").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
-const VM_ON: &str = "rm -f ~/.config/tabby-pro/screen-off ~/.cache/tabby-pro/feed-down";
+const VM_ON: &str = "rm -f ~/.config/tabby-pro/screen-off ~/.cache/tabby-pro/feed-down ~/.cache/tabby-pro/feed-slow";
 const VM_OFF: &str = "mkdir -p ~/.config/tabby-pro && touch ~/.config/tabby-pro/screen-off";
 
-/// Run one command on a VM over SSH, without its port forwards (an open session already holds them). False if the VM
-/// did not answer in time: it may be asleep, which is fine.
-async fn on_vm(host: &str, command: &str) -> bool {
+/// Run one command on a VM over SSH, without its port forwards (an open session already holds them). The error says
+/// why it failed: a timeout usually means the VM is asleep; an ssh exit code means it answered but refused.
+async fn on_vm(host: &str, command: &str) -> Result<(), String> {
     let child = tokio::process::Command::new("/usr/bin/ssh")
         .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes", host, command])
         .stdin(std::process::Stdio::null())
@@ -803,7 +803,12 @@ async fn on_vm(host: &str, command: &str) -> bool {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .status();
-    matches!(tokio::time::timeout(Duration::from_secs(10), child).await, Ok(Ok(s)) if s.success())
+    match tokio::time::timeout(Duration::from_secs(10), child).await {
+        Ok(Ok(s)) if s.success() => Ok(()),
+        Ok(Ok(s)) => Err(format!("ssh exited with {}", s.code().map_or("a signal".into(), |c| c.to_string()))),
+        Ok(Err(e)) => Err(format!("ssh did not start: {e}")),
+        Err(_) => Err("no answer in 10 seconds (asleep?)".into()),
+    }
 }
 
 /// While the screen runs: tell each VM to send, now and every five minutes (a VM that booted after the screen started
@@ -813,13 +818,16 @@ pub async fn vms_on(cfg: Arc<Config>) {
     if hosts.is_empty() {
         return;
     }
-    let mut reached: Vec<Option<bool>> = vec![None; hosts.len()];
+    let mut last: Vec<Option<Result<(), String>>> = vec![None; hosts.len()];
     loop {
         for (i, host) in hosts.iter().enumerate() {
-            let ok = on_vm(host, VM_ON).await;
-            if reached[i] != Some(ok) {
-                log(if ok { format!("vm {host}: sending status lines") } else { format!("vm {host}: not reachable (asleep?)") });
-                reached[i] = Some(ok);
+            let result = on_vm(host, VM_ON).await;
+            if last[i].as_ref() != Some(&result) {
+                match &result {
+                    Ok(()) => log(format!("vm {host}: sending status lines")),
+                    Err(e) => log(format!("vm {host}: not told to send: {e}")),
+                }
+                last[i] = Some(result);
             }
         }
         tokio::time::sleep(Duration::from_secs(300)).await;
@@ -829,8 +837,9 @@ pub async fn vms_on(cfg: Arc<Config>) {
 /// The screen is stopping: tell each VM to send nothing until it starts again.
 pub async fn vms_off(cfg: &Config) {
     for host in vms(cfg) {
-        if on_vm(&host, VM_OFF).await {
-            log(format!("vm {host}: told to stop sending"));
+        match on_vm(&host, VM_OFF).await {
+            Ok(()) => log(format!("vm {host}: told to stop sending")),
+            Err(e) => log(format!("vm {host}: not told to stop: {e}")),
         }
     }
 }

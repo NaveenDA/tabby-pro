@@ -30,9 +30,17 @@ if [ ! -e "$HOME/.config/tabby-pro/screen-off" ] && [ -z "$(find "$down" -mmin -
     printf '%s' "$input" | curl -s -m 3 -o /dev/null -X POST \
       -H 'content-type: application/json' --data-binary @- \
       "http://127.0.0.1:${port}/status"
-    case $? in
-      0) rm -f "$down" ;;
+    code=$?
+    # Three timeouts in a row (exit 28: the Mac asleep, or a half-dead SSH tab) pause it too; one never does.
+    slow="${down%/*}/feed-slow"
+    case $code in
+      0) rm -f "$down" "$slow" ;;
       7) mkdir -p "${down%/*}" && touch "$down" ;;
+      28)
+        mkdir -p "${down%/*}"
+        n=$(( $(cat "$slow" 2>/dev/null || echo 0) + 1 ))
+        if [ "$n" -ge 3 ]; then touch "$down"; rm -f "$slow"; else echo "$n" > "$slow"; fi
+        ;;
     esac
   ) >/dev/null 2>&1 &
 fi

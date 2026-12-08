@@ -195,16 +195,20 @@ fn bytemuck_rgb(rgb: &mut [u8]) -> &mut [[u8; 3]] {
     pixels
 }
 
-fn spawn_sources(state: &Shared, cfg: &Arc<Config>, refresh: &Arc<Notify>, receiver: bool) {
+/// Start every data source. With `receiver` (the real screen, not a preview) also the status receiver, the spend
+/// ledger and the VM "on" task, which is returned so shutdown can stop it before telling the VMs "off".
+fn spawn_sources(state: &Shared, cfg: &Arc<Config>, refresh: &Arc<Notify>, receiver: bool) -> Option<tokio::task::JoinHandle<()>> {
     // Today's spend so far, before any status line adds to it.
     state.lock().expect("state").ledger = usage::Ledger::load(&sources::usage_file(cfg));
     tokio::spawn(sources::work_map(state.clone(), cfg.clone()));
+    let mut vms_task = None;
     if receiver {
         tokio::spawn(sources::status_receiver(state.clone(), cfg.clone(), refresh.clone()));
         tokio::spawn(sources::usage_keeper(state.clone(), cfg.clone()));
         // This Mac's own sessions paused posting if they found the screen stopped (statusline.sh): resume them now.
         let _ = std::fs::remove_file(cfg.cache.join("feed-down"));
-        tokio::spawn(sources::vms_on(cfg.clone()));
+        let _ = std::fs::remove_file(cfg.cache.join("feed-slow"));
+        vms_task = Some(tokio::spawn(sources::vms_on(cfg.clone())));
     }
     tokio::spawn(sources::uptime(state.clone(), cfg.clone(), refresh.clone()));
     tokio::spawn(sources::sensors(state.clone()));
@@ -214,6 +218,7 @@ fn spawn_sources(state: &Shared, cfg: &Arc<Config>, refresh: &Arc<Notify>, recei
     tokio::spawn(sources::calendar(state.clone(), cfg.clone(), refresh.clone()));
     tokio::spawn(sources::lock_watch(state.clone(), cfg.clone()));
     tokio::spawn(sources::show(state.clone()));
+    vms_task
 }
 
 /// Draw one view to a PNG, for comparing with the HTML screen.
@@ -287,7 +292,7 @@ async fn main() {
     let cfg = Arc::new(Config::load());
     let state: Shared = Arc::new(Mutex::new(State::new()));
     let refresh = Arc::new(Notify::new());
-    spawn_sources(&state, &cfg, &refresh, true);
+    let vms_task = spawn_sources(&state, &cfg, &refresh, true);
     let mut s = Screenful::new(&cfg);
     let mut rot = Rotation::new(&cfg.views(), cfg.view_every(), cfg.view_for(), now_ms(), fixed);
     let started = Instant::now();
@@ -419,7 +424,12 @@ async fn main() {
     let mut black = Canvas::new(W, H);
     black.fill(Rgba::hex(0x000000));
     usb.show(&encode(&black, &mut rgb, 80));
-    // The VMs stop sending status lines until the screen starts again.
+    // The VMs stop sending status lines until the screen starts again. The "on" task goes first (its ssh is killed with
+    // it), so an "on" still in flight cannot land after the "off".
+    if let Some(task) = vms_task {
+        task.abort();
+        let _ = task.await;
+    }
     sources::vms_off(&cfg).await;
     usb.finish();
 }
